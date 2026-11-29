@@ -1,0 +1,129 @@
+import { useState } from 'react';
+import { Check, Copy, Layers } from 'lucide-react';
+
+function extractText(node) {
+  if (typeof node === 'string' || typeof node === 'number') {
+    return String(node);
+  }
+  if (Array.isArray(node)) {
+    return node.map(extractText).join('');
+  }
+  if (node && typeof node === 'object' && node.props?.children !== undefined) {
+    return extractText(node.props.children);
+  }
+  return '';
+}
+
+const LANGUAGE_LABELS = {
+  csharp: 'csharp',
+  cs: 'csharp',
+  sql: 'sql',
+  bash: 'bash',
+  sh: 'bash',
+  shell: 'bash',
+  xml: 'xml',
+  html: 'html',
+  csv: 'csv',
+  javascript: 'javascript',
+  js: 'javascript',
+  json: 'json',
+  css: 'css',
+  python: 'python',
+  py: 'python',
+};
+
+export default function CodeBlock({
+  node: _node,
+  className,
+  children,
+  onStudyCsv,
+  ...props
+}) {
+  const [copied, setCopied] = useState(false);
+
+  const rawCode = extractText(children);
+  const langMatch = /language-([\w-]+)/.exec(className || '');
+  const isBlock = Boolean(langMatch) || rawCode.includes('\n');
+
+  // Código inline dentro de un párrafo o tabla: se renderiza como <code> normal sin botón de copiar
+  if (!isBlock) {
+    return (
+      <code className={className} {...props}>
+        {children}
+      </code>
+    );
+  }
+
+  const rawLang = langMatch ? langMatch[1].toLowerCase() : 'texto';
+  const displayLang = LANGUAGE_LABELS[rawLang] || rawLang;
+  const codeToCopy = rawCode.replace(/\n$/, '');
+
+  const handleCopy = async () => {
+    try {
+      await navigator.clipboard.writeText(codeToCopy);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Fallback para navegadores sin clipboard API disponible
+      const textarea = document.createElement('textarea');
+      textarea.value = codeToCopy;
+      textarea.style.position = 'fixed';
+      textarea.style.opacity = '0';
+      document.body.appendChild(textarea);
+      textarea.select();
+      document.execCommand('copy');
+      document.body.removeChild(textarea);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    }
+  };
+
+  return (
+    <div className="my-4 overflow-hidden rounded-xl border border-neutral-200 bg-[#f7f7f5] dark:border-neutral-800 dark:bg-[#1e1e1e]">
+      <div className="flex items-center justify-between border-b border-neutral-200/80 bg-neutral-100/80 px-3.5 py-1.5 dark:border-neutral-800 dark:bg-[#252525]">
+        <span className="font-mono text-[11px] font-medium tracking-wide text-neutral-500 uppercase dark:text-neutral-400">
+          {displayLang}
+        </span>
+
+        <div className="flex items-center gap-1.5">
+          {displayLang === 'csv' && onStudyCsv && (
+            <button
+              type="button"
+              onClick={() => onStudyCsv(codeToCopy)}
+              aria-label="Estudiar mazo de flashcards"
+              className="inline-flex items-center gap-1 rounded-md bg-neutral-900 px-2 py-0.5 text-[11px] font-medium text-white transition-colors hover:bg-neutral-700 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-300"
+            >
+              <Layers className="h-3 w-3" />
+              <span>Estudiar mazo</span>
+            </button>
+          )}
+
+          <button
+            type="button"
+            onClick={handleCopy}
+            aria-label="Copiar código"
+            className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-neutral-600 transition-colors hover:bg-neutral-200/80 hover:text-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-700 dark:hover:text-white"
+          >
+            {copied ? (
+              <>
+                <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                <span className="text-emerald-600 dark:text-emerald-400">Copiado</span>
+              </>
+            ) : (
+              <>
+                <Copy className="h-3 w-3" />
+                <span>Copiar</span>
+              </>
+            )}
+          </button>
+        </div>
+      </div>
+
+      <pre className="overflow-x-auto p-4 text-[13px] leading-relaxed">
+        <code className={className} {...props}>
+          {children}
+        </code>
+      </pre>
+    </div>
+  );
+}
