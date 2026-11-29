@@ -82,7 +82,7 @@ export default function AuthForm() {
     }`;
 
   return (
-    <div className="w-full max-w-sm rounded-2xl border border-neutral-200 bg-white p-7 shadow-sm dark:border-neutral-800 dark:bg-[#202020]">
+    <div className="w-full max-w-sm rounded-2xl border border-neutral-200 bg-white p-7 shadow-sm dark:border-[#272B36] dark:bg-[#181B22]">
       <div className="mb-6 text-center">
         <div className="mx-auto mb-3 flex h-11 w-11 items-center justify-center rounded-xl bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900">
           <BookOpen className="h-5 w-5" />

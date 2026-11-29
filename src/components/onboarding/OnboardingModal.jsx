@@ -73,12 +73,12 @@ export default function OnboardingModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4 backdrop-blur-xs"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B0D12]/65 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-label={t('onboarding.title')}
     >
-      <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-neutral-200 bg-white p-6 shadow-2xl dark:border-neutral-800 dark:bg-[#202020]">
+      <div className="max-h-[92vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-neutral-200 bg-white p-6 shadow-2xl dark:border-[#272B36] dark:bg-[#181B22]">
         {/* Cabecera con selector ES / EN */}
         <div className="mb-5 flex items-start justify-between gap-3">
           <div>

@@ -3,8 +3,11 @@ import {
   AlertCircle,
   Camera,
   Check,
+  ClipboardCheck,
   ClipboardPaste,
+  FileImage,
   Info,
+  Layers,
   Loader2,
   Plus,
   RotateCcw,
@@ -22,9 +25,14 @@ import {
   buildStructuredMarkdown,
   cleanOcrText,
   extractDefinitions,
+  isStructuredNote,
 } from '../../utils/autoStructure';
-import { parseFlashcardsFromContent } from '../../utils/parseFlashcards';
-import { generateAutoExamFromCards } from '../../utils/generateAutoExam';
+import {
+  parseFlashcardsFromContent,
+  replaceCsvCardsInContent,
+} from '../../utils/parseFlashcards';
+import { hasExamSection, parseExamFromContent } from '../../utils/parseExam';
+import { getExamQuestionsForNote } from '../../utils/generateAutoExam';
 
 const MAX_PHOTOS = 5;
 
@@ -33,6 +41,7 @@ export default function ScanNotesModal({
   onClose,
   folders,
   defaultFolderId,
+  strictByFolderId = {},
   onSaveScannedNote,
 }) {
   const { t, lang } = useLanguage();
@@ -51,6 +60,7 @@ export default function ScanNotesModal({
   const [saving, setSaving] = useState(false);
 
   const [bodyText, setBodyText] = useState('');
+  const [isResultStructured, setIsResultStructured] = useState(false);
   const [editableCards, setEditableCards] = useState([]);
   const [generatedMarkdown, setGeneratedMarkdown] = useState('');
   const [resultTab, setResultTab] = useState('preview'); // 'preview' | 'cards' | 'raw'
@@ -75,34 +85,65 @@ export default function ScanNotesModal({
   }, [isOpen, scanning, saving, onClose]);
 
   const resolvedLang = ocrLangPref === 'app' ? lang : ocrLangPref;
+  const isTargetStrict = Boolean(strictByFolderId?.[folderId]);
 
   // Detección en tiempo real mientras se pega o escribe texto
   const livePasteStats = useMemo(() => {
-    if (!pastedText.trim()) return { cards: 0, questions: 0 };
+    if (!pastedText.trim()) {
+      return { isStructured: false, cards: 0, questions: 0 };
+    }
+    if (isStructuredNote(pastedText)) {
+      const cards = parseFlashcardsFromContent(pastedText);
+      const manualQs = parseExamFromContent(pastedText);
+      const hasExam = manualQs.length > 0 || hasExamSection(pastedText);
+      const questions = hasExam
+        ? manualQs.length
+        : !isTargetStrict && cards.length >= 4
+          ? cards.length
+          : 0;
+      return {
+        isStructured: true,
+        cards: cards.length,
+        questions,
+      };
+    }
     const defs = extractDefinitions(cleanOcrText(pastedText));
     return {
+      isStructured: false,
       cards: defs.length,
-      questions: defs.length >= 4 ? defs.length : 0,
+      questions: !isTargetStrict && defs.length >= 4 ? defs.length : 0,
     };
-  }, [pastedText]);
+  }, [pastedText, isTargetStrict]);
 
   const detectedCards = useMemo(
     () => (generatedMarkdown ? parseFlashcardsFromContent(generatedMarkdown) : []),
     [generatedMarkdown]
   );
 
-  const detectedAutoExamCount = useMemo(
+  const detectedExamInfo = useMemo(
     () =>
-      detectedCards.length >= 4
-        ? generateAutoExamFromCards(detectedCards, resolvedLang).length
-        : 0,
-    [detectedCards, resolvedLang]
+      generatedMarkdown
+        ? getExamQuestionsForNote({ content: generatedMarkdown }, resolvedLang, {
+            strict: isTargetStrict,
+          })
+        : { questions: [], isAuto: false },
+    [generatedMarkdown, resolvedLang, isTargetStrict]
   );
 
   if (!isOpen) return null;
 
   const rebuildFromEditableCards = (nextCards, customTitle = noteTitle) => {
     setEditableCards(nextCards);
+    if (isResultStructured) {
+      setGeneratedMarkdown(
+        replaceCsvCardsInContent(
+          generatedMarkdown,
+          nextCards,
+          resolvedLang === 'en' ? 'Concept,Explanation' : 'Concepto,Explicación'
+        )
+      );
+      return;
+    }
     setGeneratedMarkdown(
       buildStructuredMarkdown({
         title: customTitle,
@@ -165,6 +206,7 @@ export default function ScanNotesModal({
     if (!noteTitle.trim() && structured.title) {
       setNoteTitle(structured.title);
     }
+    setIsResultStructured(Boolean(structured.isStructured));
     setBodyText(structured.bodyText);
     setEditableCards(
       structured.definitions.map((d, idx) => ({
@@ -254,24 +296,24 @@ export default function ScanNotesModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B0D12]/65 p-3 backdrop-blur-xs sm:p-6"
       onClick={() => !scanning && !saving && onClose()}
       role="dialog"
       aria-modal="true"
       aria-label={t('scan.title')}
     >
       <div
-        className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-2xl dark:border-neutral-800 dark:bg-[#1e1e1e]"
+        className="flex max-h-[92vh] w-full max-w-3xl flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-2xl dark:border-[#272B36] dark:bg-[#181B22]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Cabecera */}
-        <div className="flex items-start justify-between gap-3 border-b border-neutral-200 px-4 py-3.5 sm:px-6 dark:border-neutral-800">
+        <div className="flex items-start justify-between gap-3 border-b border-neutral-200 px-4 py-3.5 sm:px-6 dark:border-[#272B36]">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-neutral-900 text-white dark:bg-[#E4E4E7] dark:text-[#111318]">
               <ClipboardPaste className="h-4 w-4" />
             </div>
             <div>
-              <h2 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
+              <h2 className="text-sm font-semibold text-neutral-900 dark:text-[#E4E4E7]">
                 {t('scan.title')}
               </h2>
               <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
@@ -285,7 +327,7 @@ export default function ScanNotesModal({
             disabled={scanning || saving}
             onClick={onClose}
             aria-label={t('common.close')}
-            className="rounded-lg p-1.5 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700 disabled:opacity-40 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
+            className="rounded-lg p-1.5 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700 disabled:opacity-40 dark:hover:bg-[#222733] dark:hover:text-[#E4E4E7]"
           >
             <X className="h-4 w-4" />
           </button>
@@ -307,7 +349,7 @@ export default function ScanNotesModal({
           ) : !hasResult ? (
             <div className="space-y-4">
               {/* Pestañas: Pegar texto (principal) vs Foto de libro/impreso */}
-              <div className="grid grid-cols-1 gap-1 rounded-xl bg-neutral-100 p-1 text-xs sm:grid-cols-2 dark:bg-neutral-800/80">
+              <div className="grid grid-cols-1 gap-1 rounded-xl bg-neutral-100 p-1 text-xs sm:grid-cols-2 dark:bg-[#111318]">
                 <button
                   type="button"
                   disabled={scanning}
@@ -317,10 +359,11 @@ export default function ScanNotesModal({
                   }}
                   className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 font-medium transition-colors ${
                     sourceTab === 'paste'
-                      ? 'bg-white text-neutral-900 shadow-xs dark:bg-neutral-700 dark:text-neutral-100'
-                      : 'text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200'
+                      ? 'bg-white text-neutral-900 shadow-xs dark:bg-[#242936] dark:text-[#E4E4E7]'
+                      : 'text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-[#E4E4E7]'
                   }`}
                 >
+                  <ClipboardPaste className="h-3.5 w-3.5 shrink-0" />
                   <span>{t('scan.tabPaste')}</span>
                 </button>
                 <button
@@ -332,10 +375,11 @@ export default function ScanNotesModal({
                   }}
                   className={`inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 font-medium transition-colors ${
                     sourceTab === 'photos'
-                      ? 'bg-white text-neutral-900 shadow-xs dark:bg-neutral-700 dark:text-neutral-100'
-                      : 'text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-neutral-200'
+                      ? 'bg-white text-neutral-900 shadow-xs dark:bg-[#242936] dark:text-[#E4E4E7]'
+                      : 'text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-[#E4E4E7]'
                   }`}
                 >
+                  <FileImage className="h-3.5 w-3.5 shrink-0" />
                   <span>{t('scan.tabPhotos')}</span>
                 </button>
               </div>
@@ -354,8 +398,9 @@ export default function ScanNotesModal({
                   <button
                     type="button"
                     onClick={handlePasteFromClipboard}
-                    className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-neutral-300 bg-neutral-50 px-4 py-3 text-xs font-semibold text-neutral-800 transition-colors hover:border-neutral-500 hover:bg-white dark:border-neutral-700 dark:bg-neutral-900/60 dark:text-neutral-100 dark:hover:border-neutral-500 dark:hover:bg-neutral-900"
+                    className="flex w-full items-center justify-center gap-2 rounded-xl border-2 border-dashed border-neutral-300 bg-neutral-50 px-4 py-3 text-xs font-semibold text-neutral-800 transition-colors hover:border-neutral-500 hover:bg-white dark:border-[#2E3442] dark:bg-[#111318] dark:text-[#E4E4E7] dark:hover:border-slate-500 dark:hover:bg-[#151820]"
                   >
+                    <ClipboardPaste className="h-4 w-4" />
                     <span>{t('scan.pasteClipboardBtn')}</span>
                   </button>
 
@@ -368,9 +413,18 @@ export default function ScanNotesModal({
                         {t('scan.pasteLabel')}
                       </label>
                       {pastedText.trim() && (
-                        <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
-                          {t('scan.liveDetect', livePasteStats)}
-                        </span>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {livePasteStats.isStructured && (
+                            <span className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-700 dark:bg-blue-950/50 dark:text-blue-300">
+                              <Check className="h-3 w-3" />
+                              <span>{t('scan.structuredBadge')}</span>
+                            </span>
+                          )}
+                          <span className="inline-flex items-center gap-1.5 rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300">
+                            <Layers className="h-3 w-3" />
+                            <span>{t('scan.liveDetect', livePasteStats)}</span>
+                          </span>
+                        </div>
                       )}
                     </div>
                     <textarea
@@ -381,7 +435,7 @@ export default function ScanNotesModal({
                       value={pastedText}
                       onChange={(e) => setPastedText(e.target.value)}
                       placeholder={t('scan.pastePlaceholder')}
-                      className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-xs leading-relaxed text-neutral-900 placeholder-neutral-400 focus:border-neutral-400 focus:bg-white focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                      className="w-full rounded-xl border border-neutral-200 bg-neutral-50 p-3 text-xs leading-relaxed text-neutral-900 placeholder-neutral-400 focus:border-neutral-400 focus:bg-white focus:outline-none dark:border-[#2E3442] dark:bg-[#111318] dark:text-[#E4E4E7]"
                     />
                   </div>
                 </div>
@@ -466,7 +520,7 @@ export default function ScanNotesModal({
                             disabled={scanning}
                             onClick={() => handleRemovePhoto(photo.id)}
                             aria-label={t('scan.removePhoto', { n: idx + 1 })}
-                            className="absolute top-1 right-1 rounded-md bg-black/65 p-1 text-white opacity-90 transition-opacity hover:bg-red-600 disabled:opacity-40"
+                            className="absolute top-1 right-1 rounded-md bg-[#0B0D12]/70 p-1 text-white opacity-90 transition-opacity hover:bg-red-600 disabled:opacity-40"
                           >
                             <Trash2 className="h-3 w-3" />
                           </button>
@@ -584,26 +638,40 @@ export default function ScanNotesModal({
           ) : (
             /* Resultado con edición rápida de tarjetas antes de guardar */
             <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-[#fbfbfa] px-3.5 py-2.5 dark:border-neutral-800 dark:bg-[#242424]">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-200 bg-[#fbfbfa] px-3.5 py-2.5 dark:border-[#272B36] dark:bg-[#14171E]">
                 <div className="min-w-0">
-                  <p className="text-xs font-semibold text-neutral-900 dark:text-neutral-100">
-                    {t('scan.resultTitle')}: {noteTitle || t('common.untitled')}
-                  </p>
-                  <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                    {t('scan.stats', {
-                      cards: detectedCards.length,
-                      questions: detectedAutoExamCount,
-                    })}
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-xs font-semibold text-neutral-900 dark:text-[#E4E4E7]">
+                      {t('scan.resultTitle')}: {noteTitle || t('common.untitled')}
+                    </p>
+                    {isResultStructured && (
+                      <span className="inline-flex items-center gap-1 rounded-md bg-blue-50 px-2 py-0.5 text-[10px] font-semibold text-blue-700 dark:bg-blue-950/50 dark:text-blue-300">
+                        <Check className="h-3 w-3" />
+                        <span>{t('scan.structuredBadge')}</span>
+                      </span>
+                    )}
+                  </div>
+                  <p className="mt-0.5 flex items-center gap-1.5 text-[11px] text-neutral-500 dark:text-neutral-400">
+                    <ClipboardCheck className="h-3 w-3 shrink-0" />
+                    <span>
+                      {t(
+                        detectedExamInfo.isAuto ? 'scan.stats' : 'scan.statsManual',
+                        {
+                          cards: detectedCards.length,
+                          questions: detectedExamInfo.questions.length,
+                        }
+                      )}
+                    </span>
                   </p>
                 </div>
 
-                <div className="inline-flex rounded-lg bg-neutral-200/70 p-0.5 text-[11px] dark:bg-neutral-800">
+                <div className="inline-flex rounded-lg bg-neutral-200/70 p-0.5 text-[11px] dark:bg-[#111318]">
                   <button
                     type="button"
                     onClick={() => setResultTab('preview')}
                     className={`rounded-md px-2.5 py-1 font-medium ${
                       resultTab === 'preview'
-                        ? 'bg-white text-neutral-900 shadow-xs dark:bg-neutral-700 dark:text-neutral-100'
+                        ? 'bg-white text-neutral-900 shadow-xs dark:bg-[#242936] dark:text-[#E4E4E7]'
                         : 'text-neutral-600 dark:text-neutral-400'
                     }`}
                   >
@@ -614,7 +682,7 @@ export default function ScanNotesModal({
                     onClick={() => setResultTab('cards')}
                     className={`rounded-md px-2.5 py-1 font-medium ${
                       resultTab === 'cards'
-                        ? 'bg-white text-neutral-900 shadow-xs dark:bg-neutral-700 dark:text-neutral-100'
+                        ? 'bg-white text-neutral-900 shadow-xs dark:bg-[#242936] dark:text-[#E4E4E7]'
                         : 'text-neutral-600 dark:text-neutral-400'
                     }`}
                   >
@@ -625,7 +693,7 @@ export default function ScanNotesModal({
                     onClick={() => setResultTab('raw')}
                     className={`rounded-md px-2.5 py-1 font-medium ${
                       resultTab === 'raw'
-                        ? 'bg-white text-neutral-900 shadow-xs dark:bg-neutral-700 dark:text-neutral-100'
+                        ? 'bg-white text-neutral-900 shadow-xs dark:bg-[#242936] dark:text-[#E4E4E7]'
                         : 'text-neutral-600 dark:text-neutral-400'
                     }`}
                   >
@@ -640,11 +708,12 @@ export default function ScanNotesModal({
                 </div>
               )}
 
-              <div className="max-h-[48vh] overflow-y-auto rounded-xl border border-neutral-200 bg-white p-4 dark:border-neutral-800 dark:bg-[#191919]">
+              <div className="max-h-[48vh] overflow-y-auto rounded-xl border border-neutral-200 bg-white p-4 dark:border-[#272B36] dark:bg-[#111318]">
                 {resultTab === 'preview' && (
                   <MarkdownPreview
                     content={generatedMarkdown}
                     interactiveGames
+                    strictFolderMode={isTargetStrict}
                     allowHideAnswers={false}
                   />
                 )}
@@ -726,13 +795,16 @@ export default function ScanNotesModal({
 
         {/* Pie */}
         {folders.length > 0 && (
-          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-neutral-200 bg-[#fbfbfa] px-4 py-3 sm:px-6 dark:border-neutral-800 dark:bg-[#191919]">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-t border-neutral-200 bg-[#fbfbfa] px-4 py-3 sm:px-6 dark:border-[#272B36] dark:bg-[#14171E]">
             {hasResult ? (
               <>
                 <button
                   type="button"
                   disabled={scanning || saving}
-                  onClick={() => setGeneratedMarkdown('')}
+                  onClick={() => {
+                    setGeneratedMarkdown('');
+                    setIsResultStructured(false);
+                  }}
                   className="rounded-lg px-3 py-1.5 text-xs font-medium text-neutral-600 hover:bg-neutral-200/70 dark:text-neutral-400 dark:hover:bg-neutral-800"
                 >
                   {t('scan.discard')}

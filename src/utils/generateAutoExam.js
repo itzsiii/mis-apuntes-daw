@@ -1,4 +1,4 @@
-import { parseExamFromContent } from './parseExam.js';
+import { hasExamSection, parseExamFromContent } from './parseExam.js';
 import { parseFlashcardsFromContent } from './parseFlashcards.js';
 import { hashText } from './hash.js';
 
@@ -12,6 +12,43 @@ function shuffleCopy(list) {
 }
 
 const OPTION_KEYS = ['A', 'B', 'C', 'D'];
+const SIMILAR_LENGTH_POOL_SIZE = 6;
+
+/**
+ * Elige 3 distractores priorizando candidatas con longitud similar a la respuesta
+ * correcta (subconjunto de las ~6 más parecidas en caracteres, elegidas al azar).
+ */
+export function selectSmartDistractors(card, cards, askConcept) {
+  const correctText = (askConcept ? card.front : card.back).trim();
+  const seenTexts = new Set([correctText.toLowerCase()]);
+  const candidates = [];
+
+  for (const other of shuffleCopy(cards)) {
+    if (other.id === card.id && other.noteId === card.noteId) continue;
+    const candidate = (askConcept ? other.front : other.back).trim();
+    const key = candidate.toLowerCase();
+    if (!candidate || seenTexts.has(key)) continue;
+    seenTexts.add(key);
+    candidates.push(candidate);
+  }
+
+  if (candidates.length < 3) return null;
+  if (candidates.length === 3) {
+    return candidates;
+  }
+
+  const targetLen = correctText.length;
+  // Barajado previo ya aplicado: desempates de distancia quedan aleatorizados
+  candidates.sort(
+    (a, b) => Math.abs(a.length - targetLen) - Math.abs(b.length - targetLen)
+  );
+
+  const closestPool = candidates.slice(
+    0,
+    Math.min(SIMILAR_LENGTH_POOL_SIZE, candidates.length)
+  );
+  return shuffleCopy(closestPool).slice(0, 3);
+}
 
 /**
  * Genera preguntas tipo test (A-D) automáticamente a partir de un mazo de flashcards.
@@ -25,23 +62,10 @@ export function generateAutoExamFromCards(cards, lang = 'es') {
 
   cards.forEach((card, index) => {
     const askConcept = index % 2 === 0;
-    const correctText = askConcept ? card.front : card.back;
+    const correctText = (askConcept ? card.front : card.back).trim();
 
-    // Recopilar distractores únicos de las demás tarjetas
-    const pool = [];
-    const seenTexts = new Set([correctText.toLowerCase()]);
-
-    for (const other of shuffleCopy(cards)) {
-      if (other.id === card.id && other.noteId === card.noteId) continue;
-      const candidate = askConcept ? other.front : other.back;
-      const key = candidate.toLowerCase();
-      if (!candidate || seenTexts.has(key)) continue;
-      seenTexts.add(key);
-      pool.push(candidate);
-      if (pool.length === 3) break;
-    }
-
-    if (pool.length < 3) return;
+    const pool = selectSmartDistractors(card, cards, askConcept);
+    if (!pool || pool.length < 3) return;
 
     const mixedChoices = shuffleCopy([
       { text: correctText, isCorrect: true },
@@ -71,6 +95,8 @@ export function generateAutoExamFromCards(cards, lang = 'es') {
       explanation: `**${card.front}**: ${card.back}`,
       noteId: card.noteId,
       noteTitle: card.noteTitle,
+      cardId: card.id,
+      ...(card.legacyId ? { cardLegacyId: card.legacyId } : {}),
       isAuto: true,
     });
   });
@@ -80,16 +106,21 @@ export function generateAutoExamFromCards(cards, lang = 'es') {
 
 /**
  * Devuelve las preguntas de examen de un apunte:
- * - Si tiene preguntas manuales, usa esas.
- * - Si no tiene preguntas manuales pero tiene >= 4 flashcards, las genera automáticamente.
+ * - Prioridad estricta: si tiene sección de Simulador de Examen manual o >= 1 pregunta manual,
+ *   usa EXCLUSIVAMENTE esas preguntas manuales y no ejecuta generateAutoExam.
+ * - Si no tiene examen manual y no está en modo estricto, genera desde flashcards si hay >= 4.
  */
-export function getExamQuestionsForNote(note, lang = 'es') {
+export function getExamQuestionsForNote(note, lang = 'es', { strict = false } = {}) {
   if (!note) return { questions: [], isAuto: false };
-  const manual = parseExamFromContent(note.content || '', note);
-  if (manual.length > 0) {
+  const content = note.content || '';
+  const manual = parseExamFromContent(content, note);
+  if (manual.length > 0 || hasExamSection(content)) {
     return { questions: manual, isAuto: false };
   }
-  const cards = parseFlashcardsFromContent(note.content || '', note);
+  if (strict) {
+    return { questions: [], isAuto: false };
+  }
+  const cards = parseFlashcardsFromContent(content, note);
   if (cards.length >= 4) {
     return { questions: generateAutoExamFromCards(cards, lang), isAuto: true };
   }
@@ -98,28 +129,30 @@ export function getExamQuestionsForNote(note, lang = 'es') {
 
 /**
  * Recopila preguntas para el "Simulacro de asignatura" de una carpeta completa:
- * combina preguntas manuales de notas que las tengan + preguntas autogeneradas
- * con el conjunto de flashcards de las notas sin examen manual (si suman >= 4).
+ * - Si las notas de la carpeta tienen preguntas manuales, usa SOLO esas preguntas manuales.
+ * - Solo recurre a generateAutoExam cuando la carpeta tiene 0 preguntas manuales (y no está en modo estricto).
  */
-export function getExamQuestionsForNotes(notes, lang = 'es') {
+export function getExamQuestionsForNotes(notes, lang = 'es', { strict = false } = {}) {
   if (!Array.isArray(notes) || notes.length === 0) return [];
 
   const manualQuestions = [];
-  const cardsFromNotesWithoutExam = [];
-
   for (const note of notes) {
     const manual = parseExamFromContent(note.content || '', note);
     if (manual.length > 0) {
       manualQuestions.push(...manual);
-    } else {
-      cardsFromNotesWithoutExam.push(...parseFlashcardsFromContent(note.content || '', note));
     }
   }
 
-  const autoQuestions =
-    cardsFromNotesWithoutExam.length >= 4
-      ? generateAutoExamFromCards(cardsFromNotesWithoutExam, lang)
-      : [];
+  if (manualQuestions.length > 0) {
+    return manualQuestions;
+  }
 
-  return [...manualQuestions, ...autoQuestions];
+  if (strict) {
+    return [];
+  }
+
+  const allCards = notes.flatMap((note) =>
+    parseFlashcardsFromContent(note.content || '', note)
+  );
+  return allCards.length >= 4 ? generateAutoExamFromCards(allCards, lang) : [];
 }

@@ -18,6 +18,8 @@ export default function FolderList({
   notes,
   expandedFolders,
   activeNoteId,
+  strictPrefs = {},
+  onToggleStrictMode,
   onToggleExpand,
   onSelectNote,
   onCreateNote,
@@ -63,6 +65,8 @@ export default function FolderList({
             notes={folderNotes}
             isExpanded={expandedFolders.has(folder.id)}
             activeNoteId={activeNoteId}
+            strictMode={Boolean(strictPrefs?.[folder.id])}
+            onToggleStrictMode={onToggleStrictMode}
             sortMode={sortPrefs[folder.id] || 'manual'}
             onChangeSort={handleChangeSort}
             onToggleExpand={onToggleExpand}

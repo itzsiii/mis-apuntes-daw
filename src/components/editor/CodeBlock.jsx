@@ -81,8 +81,8 @@ export default function CodeBlock({
   };
 
   return (
-    <div className="my-4 overflow-hidden rounded-xl border border-neutral-200 bg-[#f7f7f5] dark:border-neutral-800 dark:bg-[#1e1e1e]">
-      <div className="flex items-center justify-between border-b border-neutral-200/80 bg-neutral-100/80 px-3.5 py-1.5 dark:border-neutral-800 dark:bg-[#252525]">
+    <div className="my-4 overflow-hidden rounded-xl border border-neutral-200 bg-[#f7f7f5] dark:border-[#272B36] dark:bg-[#181B22]">
+      <div className="flex items-center justify-between border-b border-neutral-200/80 bg-neutral-100/80 px-3.5 py-1.5 dark:border-[#272B36] dark:bg-[#1E222B]">
         <span className="font-mono text-[11px] font-medium tracking-wide text-neutral-500 uppercase dark:text-neutral-400">
           {displayLang}
         </span>

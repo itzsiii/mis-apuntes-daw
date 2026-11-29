@@ -7,7 +7,7 @@ export default function LoginPage() {
   const { t } = useLanguage();
 
   return (
-    <div className="relative flex min-h-screen flex-col items-center justify-center bg-[#fbfbfa] px-4 py-12 dark:bg-[#191919]">
+    <div className="relative flex min-h-screen flex-col items-center justify-center bg-[#fbfbfa] px-4 py-12 dark:bg-[#111318]">
       <div className="absolute top-4 right-4 flex items-center gap-2">
         <LanguageToggle />
         <ThemeToggle />

@@ -1,4 +1,9 @@
-import { escapeCsvField, parseFlashcardsFromContent } from './parseFlashcards.js';
+import {
+  escapeCsvField,
+  hasFlashcardHeading,
+  parseFlashcardsFromContent,
+} from './parseFlashcards.js';
+import { hasExamSection } from './parseExam.js';
 
 const LIST_PREFIX_RE = /^\s*(?:[-*+•]|\d+[.)])\s+/;
 const HEADING_RE = /^#{1,6}\s+/;
@@ -235,15 +240,46 @@ export function buildStructuredMarkdown({ title, bodyText, cards = [], lang = 'e
   return `${sections.join('\n').trim()}\n`;
 }
 
+const STRUCTURED_CSV_FENCE_RE = /^\s{0,3}(?:`{3,}|~{3,})csv[ \t]*$/im;
+
+/**
+ * Comprueba si un texto ya tiene estructura explícita (bloque ```csv, encabezado de Flashcards
+ * o encabezado de Simulador de Examen). En ese caso NO debe reescribirse ni extraer definiciones
+ * de líneas normales.
+ */
+export function isStructuredNote(rawText) {
+  if (!rawText || typeof rawText !== 'string') return false;
+  return (
+    STRUCTURED_CSV_FENCE_RE.test(rawText) ||
+    hasFlashcardHeading(rawText) ||
+    hasExamSection(rawText)
+  );
+}
+
+function extractLeadingHeadingTitle(text) {
+  const lines = text.replace(/\r\n/g, '\n').split('\n');
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const m = /^#{1,6}\s+(.+)$/.exec(trimmed);
+    if (m) return m[1].trim();
+    break;
+  }
+  return '';
+}
+
 /**
  * Convierte texto plano / OCR / Google Lens en un apunte estructurado con Resumen,
  * Apuntes y bloque ```csv de Flashcards listo para activar los juegos.
+ * Si el texto ya es un apunte estructurado, lo pasa intacto ("tal cual") sin tocarlo.
  */
 export function autoStructureNotes(rawText, { title = '', lang = 'es' } = {}) {
   const isEn = lang === 'en';
-  const cleaned = cleanOcrText(rawText);
-  if (!cleaned) {
+  const normalizedRaw = String(rawText ?? '').replace(/\r\n/g, '\n');
+
+  if (!normalizedRaw.trim()) {
     return {
+      isStructured: false,
       title: title.trim() || (isEn ? 'Scanned notes' : 'Apuntes escaneados'),
       bodyText: '',
       markdown: '',
@@ -251,6 +287,24 @@ export function autoStructureNotes(rawText, { title = '', lang = 'es' } = {}) {
     };
   }
 
+  // Modo "pasar tal cual": conservar intactos los apuntes ya estructurados
+  if (isStructuredNote(normalizedRaw)) {
+    const parsedCards = parseFlashcardsFromContent(normalizedRaw);
+    const resolvedTitle =
+      title.trim() ||
+      extractLeadingHeadingTitle(normalizedRaw) ||
+      (isEn ? 'Notes' : 'Apuntes');
+
+    return {
+      isStructured: true,
+      title: resolvedTitle,
+      bodyText: normalizedRaw,
+      markdown: normalizedRaw,
+      definitions: parsedCards,
+    };
+  }
+
+  const cleaned = cleanOcrText(normalizedRaw);
   const lines = cleaned.split('\n');
   let resolvedTitle = title.trim();
   let bodyLines = lines;
@@ -282,6 +336,7 @@ export function autoStructureNotes(rawText, { title = '', lang = 'es' } = {}) {
   });
 
   return {
+    isStructured: false,
     title: resolvedTitle,
     bodyText,
     markdown,

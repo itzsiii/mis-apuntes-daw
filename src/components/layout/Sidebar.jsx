@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
+  CalendarCheck2,
   Camera,
   ChevronsLeft,
   FolderPlus,
@@ -23,6 +24,11 @@ export default function Sidebar({
   loading,
   expandedFolders,
   activeNoteId,
+  strictPrefs = {},
+  onToggleStrictMode,
+  isTodayView = false,
+  todayDueCount = 0,
+  onSelectToday,
   onToggleExpand,
   onSelectNote,
   onCreateFolder,
@@ -72,14 +78,14 @@ export default function Sidebar({
   };
 
   const sidebarContent = (
-    <aside className="flex h-full w-72 shrink-0 flex-col border-r border-neutral-200 bg-[#f7f7f5] dark:border-neutral-800 dark:bg-[#202020]">
+    <aside className="flex h-full w-72 shrink-0 flex-col border-r border-neutral-200 bg-[#f7f7f5] dark:border-[#262A35] dark:bg-[#181B22]">
       {/* Cabecera */}
-      <div className="flex h-13 shrink-0 items-center justify-between border-b border-neutral-200/80 px-3.5 dark:border-neutral-800">
+      <div className="flex h-13 shrink-0 items-center justify-between border-b border-neutral-200/80 px-3.5 dark:border-[#262A35]">
         <div className="flex items-center gap-2 overflow-hidden">
-          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900">
+          <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-neutral-900 text-white dark:bg-[#E4E4E7] dark:text-[#111318]">
             <BookOpen className="h-3.5 w-3.5" />
           </div>
-          <span className="truncate text-sm font-semibold tracking-tight text-neutral-900 dark:text-neutral-100">
+          <span className="truncate text-sm font-semibold tracking-tight text-neutral-900 dark:text-[#E4E4E7]">
             {t('app.name')}
           </span>
         </div>
@@ -89,21 +95,47 @@ export default function Sidebar({
           onClick={onClose}
           title={t('sidebar.hide')}
           aria-label={t('sidebar.hide')}
-          className="rounded-md p-1.5 text-neutral-400 transition-colors hover:bg-neutral-200/70 hover:text-neutral-700 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
+          className="rounded-md p-1.5 text-neutral-400 transition-colors hover:bg-neutral-200/70 hover:text-neutral-700 dark:hover:bg-[#222733] dark:hover:text-[#E4E4E7]"
         >
           {isMobile ? <X className="h-4 w-4" /> : <ChevronsLeft className="h-4 w-4" />}
         </button>
       </div>
 
-      {/* Acciones rápidas */}
+      {/* Acciones rápidas: Hoy + Escanear */}
       <div className="px-3 pt-3 pb-2">
         <button
           type="button"
+          onClick={() => onSelectToday?.()}
+          className={`mb-2 flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
+            isTodayView
+              ? 'bg-neutral-900 text-white shadow-xs dark:bg-[#242936] dark:text-[#E4E4E7]'
+              : 'text-neutral-700 hover:bg-neutral-200/60 dark:text-neutral-300 dark:hover:bg-[#222733]'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            <CalendarCheck2 className="h-3.5 w-3.5" />
+            <span>{t('sidebar.today')}</span>
+          </span>
+          {todayDueCount > 0 && (
+            <span
+              className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
+                isTodayView
+                  ? 'bg-emerald-500 text-white dark:bg-emerald-500 dark:text-[#111318]'
+                  : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
+              }`}
+            >
+              {todayDueCount}
+            </span>
+          )}
+        </button>
+
+        <button
+          type="button"
           onClick={() => onScanNotes?.(null)}
-          className="mb-3 flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-neutral-300 bg-white/60 px-3 py-2 text-xs font-medium text-neutral-700 transition-colors hover:border-neutral-400 hover:bg-white dark:border-neutral-700 dark:bg-neutral-900/40 dark:text-neutral-300 dark:hover:border-neutral-600 dark:hover:bg-neutral-900"
+          className="mb-3 flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-neutral-300 bg-white/60 px-3 py-2 text-xs font-medium text-neutral-700 transition-colors hover:border-neutral-400 hover:bg-white dark:border-[#2E3442] dark:bg-[#111318] dark:text-[#E4E4E7] dark:hover:border-slate-500 dark:hover:bg-[#151820]"
         >
           <Camera className="h-3.5 w-3.5" />
-          {t('sidebar.scan')}
+          <span>{t('sidebar.scan')}</span>
         </button>
 
         <div className="flex items-center justify-between px-1 pb-1.5">
@@ -114,7 +146,7 @@ export default function Sidebar({
             type="button"
             onClick={() => setAddingFolder((prev) => !prev)}
             title={t('sidebar.newFolderTitle')}
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-neutral-600 transition-colors hover:bg-neutral-200/70 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
+            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-neutral-600 transition-colors hover:bg-neutral-200/70 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-[#222733] dark:hover:text-[#E4E4E7]"
           >
             <FolderPlus className="h-3.5 w-3.5" />
             <span>{t('sidebar.newFolder')}</span>
@@ -137,12 +169,12 @@ export default function Sidebar({
                 }
               }}
               placeholder={t('sidebar.folderPlaceholder')}
-              className="min-w-0 flex-1 rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-xs text-neutral-900 placeholder-neutral-400 focus:border-neutral-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+              className="min-w-0 flex-1 rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-xs text-neutral-900 placeholder-neutral-400 focus:border-neutral-500 focus:outline-none dark:border-[#2E3442] dark:bg-[#111318] dark:text-[#E4E4E7]"
             />
             <button
               type="submit"
               disabled={submittingFolder || !newFolderName.trim()}
-              className="rounded-md bg-neutral-900 p-1.5 text-white transition-colors hover:bg-neutral-800 disabled:opacity-50 dark:bg-neutral-100 dark:text-neutral-900"
+              className="rounded-md bg-neutral-900 p-1.5 text-white transition-colors hover:bg-neutral-800 disabled:opacity-50 dark:bg-[#E4E4E7] dark:text-[#111318]"
               aria-label={t('sidebar.confirmFolder')}
             >
               {submittingFolder ? (
@@ -168,6 +200,8 @@ export default function Sidebar({
             notes={notes}
             expandedFolders={expandedFolders}
             activeNoteId={activeNoteId}
+            strictPrefs={strictPrefs}
+            onToggleStrictMode={onToggleStrictMode}
             onToggleExpand={onToggleExpand}
             onSelectNote={onSelectNote}
             onCreateNote={onCreateNote}
@@ -192,10 +226,10 @@ export default function Sidebar({
       </nav>
 
       {/* Pie con usuario y botón cerrar sesión */}
-      <div className="shrink-0 border-t border-neutral-200/80 p-3 dark:border-neutral-800">
-        <div className="flex items-center justify-between gap-2 rounded-lg bg-neutral-200/50 px-2.5 py-2 dark:bg-neutral-800/60">
+      <div className="shrink-0 border-t border-neutral-200/80 p-3 dark:border-[#262A35]">
+        <div className="flex items-center justify-between gap-2 rounded-lg bg-neutral-200/50 px-2.5 py-2 dark:bg-[#111318]">
           <div className="min-w-0">
-            <p className="truncate text-xs font-medium text-neutral-800 dark:text-neutral-200">
+            <p className="truncate text-xs font-medium text-neutral-800 dark:text-[#E4E4E7]">
               {userEmail}
             </p>
             <p className="text-[10px] text-neutral-500 dark:text-neutral-400">
@@ -207,7 +241,7 @@ export default function Sidebar({
             onClick={onSignOut}
             title={t('sidebar.signOutTitle')}
             aria-label={t('sidebar.signOutTitle')}
-            className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-300/60 hover:text-red-600 dark:text-neutral-400 dark:hover:bg-neutral-700 dark:hover:text-red-400"
+            className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-300/60 hover:text-red-600 dark:text-neutral-400 dark:hover:bg-[#222733] dark:hover:text-red-400"
           >
             <LogOut className="h-3.5 w-3.5" />
             <span>{t('sidebar.signOut')}</span>
@@ -223,7 +257,7 @@ export default function Sidebar({
       <>
         {isOpen && (
           <div
-            className="fixed inset-0 z-30 bg-black/40 backdrop-blur-[1px] transition-opacity lg:hidden"
+            className="fixed inset-0 z-30 bg-[#0B0D12]/50 backdrop-blur-[1px] transition-opacity lg:hidden"
             onClick={onClose}
             aria-hidden="true"
           />

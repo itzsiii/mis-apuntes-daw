@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowUpDown,
   Camera,
   Check,
   ChevronRight,
@@ -10,6 +11,7 @@ import {
   MoreHorizontal,
   Pencil,
   Plus,
+  ShieldCheck,
   Trash2,
 } from 'lucide-react';
 import NoteList from '../notes/NoteList';
@@ -21,6 +23,8 @@ export default function FolderItem({
   notes,
   isExpanded,
   activeNoteId,
+  strictMode = false,
+  onToggleStrictMode,
   sortMode,
   onChangeSort,
   onToggleExpand,
@@ -43,7 +47,10 @@ export default function FolderItem({
 
   const sortedNotes = useMemo(() => sortNotes(notes, sortMode), [notes, sortMode]);
 
-  const counts = useMemo(() => getFolderStudyCounts(notes), [notes]);
+  const counts = useMemo(
+    () => getFolderStudyCounts(notes, { strict: strictMode }),
+    [notes, strictMode]
+  );
 
   useEffect(() => {
     if (editing) {
@@ -137,6 +144,12 @@ export default function FolderItem({
                 <Folder className="h-3.5 w-3.5 shrink-0 text-neutral-500 dark:text-neutral-400" />
               )}
               <span className="truncate">{folder.name}</span>
+              {strictMode && (
+                <ShieldCheck
+                  className="h-3 w-3 shrink-0 text-blue-500/80 dark:text-blue-400/80"
+                  title={t('folder.strictMode')}
+                />
+              )}
               <span className="ml-1 shrink-0 text-[10px] font-normal text-neutral-400 dark:text-neutral-500">
                 {notes.length}
               </span>
@@ -171,7 +184,7 @@ export default function FolderItem({
                 </button>
 
                 {menuOpen && (
-                  <div className="absolute right-0 z-30 mt-1 w-60 rounded-lg border border-neutral-200 bg-white p-1 shadow-lg dark:border-neutral-700 dark:bg-[#252525]">
+                  <div className="absolute right-0 z-30 mt-1 w-60 rounded-lg border border-neutral-200 bg-white p-1 shadow-lg dark:border-[#2E3442] dark:bg-[#181B22]">
                     <button
                       type="button"
                       disabled={counts.cards === 0}
@@ -211,9 +224,10 @@ export default function FolderItem({
                       </span>
                     </button>
 
-                    <div className="my-1 border-t border-neutral-100 dark:border-neutral-800" />
-                    <p className="px-2.5 pt-1 pb-0.5 text-[10px] font-semibold tracking-wider text-neutral-400 uppercase dark:text-neutral-500">
-                      {t('folder.sortLabel')}
+                    <div className="my-1 border-t border-neutral-100 dark:border-[#272B36]" />
+                    <p className="flex items-center gap-1.5 px-2.5 pt-1 pb-0.5 text-[10px] font-semibold tracking-wider text-neutral-400 uppercase dark:text-neutral-500">
+                      <ArrowUpDown className="h-3 w-3" />
+                      <span>{t('folder.sortLabel')}</span>
                     </p>
 
                     {[
@@ -233,7 +247,34 @@ export default function FolderItem({
                       </button>
                     ))}
 
-                    <div className="my-1 border-t border-neutral-100 dark:border-neutral-800" />
+                    <div className="my-1 border-t border-neutral-100 dark:border-[#272B36]" />
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        onToggleStrictMode?.(folder.id);
+                      }}
+                      title={t('folder.strictModeHint')}
+                      aria-pressed={strictMode}
+                      className={menuItemClass}
+                    >
+                      <span className="flex items-center gap-2">
+                        <ShieldCheck className="h-3 w-3 shrink-0" />
+                        <span>{t('folder.strictMode')}</span>
+                      </span>
+                      <span
+                        className={`flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                          strictMode
+                            ? 'justify-end bg-blue-600'
+                            : 'justify-start bg-neutral-300 dark:bg-neutral-700'
+                        }`}
+                      >
+                        <span className="h-3 w-3 rounded-full bg-white shadow-xs" />
+                      </span>
+                    </button>
+
+                    <div className="my-1 border-t border-neutral-100 dark:border-[#272B36]" />
 
                     <button
                       type="button"

@@ -19,7 +19,7 @@ export default function Topbar({
   const toggleLabel = sidebarOpen ? t('sidebar.hide') : t('sidebar.show');
 
   return (
-    <header className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-neutral-200 bg-white px-3 sm:px-4 dark:border-neutral-800 dark:bg-[#191919]">
+    <header className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-neutral-200 bg-white px-3 sm:px-4 dark:border-[#262A35] dark:bg-[#181B22]">
       {/* Izquierda: botón sidebar + breadcrumb */}
       <div className="flex min-w-0 items-center gap-2">
         <button

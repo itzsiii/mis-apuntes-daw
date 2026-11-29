@@ -2,9 +2,11 @@ import { useCallback, useEffect, useState } from 'react';
 import {
   ArrowRight,
   Award,
+  Check,
   CheckCircle2,
   ClipboardCheck,
   FileText,
+  HelpCircle,
   Plus,
   RotateCcw,
   Sparkles,
@@ -22,6 +24,7 @@ export default function ExamSimulatorModal({
   questions,
   bestStats,
   onCompleteAttempt,
+  onMarkQuestionDoubt,
   onOpenAddQuestion,
 }) {
   const { t } = useLanguage();
@@ -31,6 +34,7 @@ export default function ExamSimulatorModal({
   const [selectedKey, setSelectedKey] = useState(null);
   const [correctCount, setCorrectCount] = useState(0);
   const [failedQuestions, setFailedQuestions] = useState([]);
+  const [markedDoubt, setMarkedDoubt] = useState(false);
   const [finished, setFinished] = useState(false);
   const [isNewRecord, setIsNewRecord] = useState(false);
 
@@ -45,20 +49,39 @@ export default function ExamSimulatorModal({
       if (!currentQuestion.options.some((o) => o.key === upper)) return;
 
       setSelectedKey(upper);
+      setMarkedDoubt(false);
       if (upper === currentQuestion.correct) {
         setCorrectCount((c) => c + 1);
       } else {
-        setFailedQuestions((prev) => [...prev, currentQuestion]);
+        setFailedQuestions((prev) =>
+          prev.some((q) => q.id === currentQuestion.id)
+            ? prev
+            : [...prev, currentQuestion]
+        );
       }
     },
     [currentQuestion, hasAnswered]
   );
+
+  const handleMarkDoubt = () => {
+    if (!currentQuestion || selectedKey !== currentQuestion.correct || markedDoubt) {
+      return;
+    }
+    setMarkedDoubt(true);
+    setFailedQuestions((prev) =>
+      prev.some((q) => q.id === currentQuestion.id)
+        ? prev
+        : [...prev, currentQuestion]
+    );
+    onMarkQuestionDoubt?.(currentQuestion);
+  };
 
   const handleNext = useCallback(() => {
     if (!hasAnswered) return;
     if (currentIndex + 1 < totalInRound) {
       setCurrentIndex((i) => i + 1);
       setSelectedKey(null);
+      setMarkedDoubt(false);
     } else {
       setFinished(true);
       if (!isPartialRound && totalInRound > 0 && onCompleteAttempt) {
@@ -88,6 +111,7 @@ export default function ExamSimulatorModal({
     setSelectedKey(null);
     setCorrectCount(0);
     setFailedQuestions([]);
+    setMarkedDoubt(false);
     setFinished(false);
     setIsNewRecord(false);
   };
@@ -144,18 +168,18 @@ export default function ExamSimulatorModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-3 backdrop-blur-xs sm:p-6"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B0D12]/65 p-3 backdrop-blur-xs sm:p-6"
       onClick={onClose}
       role="dialog"
       aria-modal="true"
       aria-label={t('exam.modalAria', { title })}
     >
       <div
-        className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-2xl dark:border-neutral-800 dark:bg-[#1e1e1e]"
+        className="flex max-h-[92vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-neutral-200 bg-white shadow-2xl dark:border-[#272B36] dark:bg-[#181B22]"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Cabecera */}
-        <div className="flex items-center justify-between gap-3 border-b border-neutral-200 px-4 py-3 sm:px-6 dark:border-neutral-800">
+        <div className="flex items-center justify-between gap-3 border-b border-neutral-200 px-4 py-3 sm:px-6 dark:border-[#272B36]">
           <div className="flex min-w-0 items-center gap-2.5">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white dark:bg-blue-500">
               <ClipboardCheck className="h-4 w-4" />
@@ -321,7 +345,7 @@ export default function ExamSimulatorModal({
               )}
 
               {/* Enunciado con soporte Markdown */}
-              <div className="mb-4 rounded-xl border border-neutral-200/80 bg-[#fbfbfa] p-4 dark:border-neutral-800 dark:bg-[#242424]">
+              <div className="mb-4 rounded-xl border border-neutral-200/80 bg-[#fbfbfa] p-4 dark:border-[#272B36] dark:bg-[#111318]">
                 <MarkdownPreview
                   content={currentQuestion.question}
                   allowHideAnswers={false}
@@ -335,9 +359,9 @@ export default function ExamSimulatorModal({
                   const isCorrectOpt = opt.key === currentQuestion.correct;
 
                   let cardStyle =
-                    'border-neutral-200 bg-white hover:border-neutral-400 hover:bg-neutral-50 dark:border-neutral-800 dark:bg-[#191919] dark:hover:border-neutral-600 dark:hover:bg-neutral-800/70';
+                    'border-neutral-200 bg-white hover:border-neutral-400 hover:bg-neutral-50 dark:border-[#272B36] dark:bg-[#111318] dark:hover:border-[#3A4254] dark:hover:bg-[#1E222B]';
                   let keyBadge =
-                    'bg-neutral-100 text-neutral-700 dark:bg-neutral-800 dark:text-neutral-300';
+                    'bg-neutral-100 text-neutral-700 dark:bg-[#222733] dark:text-[#E4E4E7]';
 
                   if (hasAnswered) {
                     if (isCorrectOpt) {
@@ -350,7 +374,7 @@ export default function ExamSimulatorModal({
                       keyBadge = 'bg-red-600 text-white';
                     } else {
                       cardStyle =
-                        'border-neutral-200/60 bg-neutral-50/40 opacity-60 dark:border-neutral-800/60 dark:bg-[#191919]';
+                        'border-neutral-200/60 bg-neutral-50/40 opacity-60 dark:border-[#272B36]/60 dark:bg-[#111318]';
                     }
                   }
 
@@ -385,7 +409,7 @@ export default function ExamSimulatorModal({
                 })}
               </div>
 
-              {/* Feedback instantáneo + explicación */}
+              {/* Feedback instantáneo + explicación + control de "Lo acerté dudando" */}
               {hasAnswered && (
                 <div
                   className={`mt-4 rounded-xl border p-3.5 text-xs ${
@@ -394,11 +418,38 @@ export default function ExamSimulatorModal({
                       : 'border-red-200 bg-red-50/80 text-red-900 dark:border-red-900/60 dark:bg-red-950/30 dark:text-red-200'
                   }`}
                 >
-                  <p className="font-semibold">
-                    {selectedKey === currentQuestion.correct
-                      ? t('exam.correct')
-                      : t('exam.incorrect', { key: currentQuestion.correct })}
-                  </p>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="font-semibold">
+                      {selectedKey === currentQuestion.correct
+                        ? t('exam.correct')
+                        : t('exam.incorrect', { key: currentQuestion.correct })}
+                    </p>
+
+                    {selectedKey === currentQuestion.correct && (
+                      <button
+                        type="button"
+                        disabled={markedDoubt}
+                        onClick={handleMarkDoubt}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                          markedDoubt
+                            ? 'border-amber-300 bg-amber-100/80 text-amber-900 dark:border-amber-800 dark:bg-amber-950/50 dark:text-amber-300'
+                            : 'border-emerald-300/80 bg-white/80 text-emerald-800 hover:border-amber-300 hover:bg-amber-50 hover:text-amber-900 dark:border-emerald-800/70 dark:bg-[#111318] dark:text-emerald-200 dark:hover:border-amber-700 dark:hover:bg-amber-950/40 dark:hover:text-amber-300'
+                        }`}
+                      >
+                        {markedDoubt ? (
+                          <>
+                            <Check className="h-3 w-3" />
+                            <span>{t('exam.doubtMarked')}</span>
+                          </>
+                        ) : (
+                          <>
+                            <HelpCircle className="h-3 w-3" />
+                            <span>{t('exam.doubtBtn')}</span>
+                          </>
+                        )}
+                      </button>
+                    )}
+                  </div>
                   {currentQuestion.explanation && (
                     <div className="mt-1.5 text-neutral-700 dark:text-neutral-300">
                       <span className="font-medium">{t('exam.explanation')}: </span>
@@ -416,7 +467,7 @@ export default function ExamSimulatorModal({
 
         {/* Pie */}
         {totalInRound > 0 && !finished && (
-          <div className="flex items-center justify-between gap-3 border-t border-neutral-200 bg-[#fbfbfa] px-4 py-3 sm:px-6 dark:border-neutral-800 dark:bg-[#191919]">
+          <div className="flex items-center justify-between gap-3 border-t border-neutral-200 bg-[#fbfbfa] px-4 py-3 sm:px-6 dark:border-[#272B36] dark:bg-[#14171E]">
             <span className="text-[11px] text-neutral-400 dark:text-neutral-500">
               {hasAnswered ? t('exam.continueHint') : t('exam.answerHint')}
             </span>

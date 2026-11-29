@@ -97,7 +97,7 @@ export default function SearchBar({ userId, folders, onSelectNote }) {
 
       {/* Dropdown de resultados */}
       {open && query.trim().length > 0 && (
-        <div className="fixed inset-x-3 top-14 z-40 max-h-80 overflow-y-auto rounded-xl border border-neutral-200 bg-white p-1.5 shadow-xl sm:absolute sm:inset-x-auto sm:top-auto sm:right-0 sm:mt-1.5 sm:w-88 dark:border-neutral-800 dark:bg-[#222222]">
+        <div className="fixed inset-x-3 top-14 z-40 max-h-80 overflow-y-auto rounded-xl border border-neutral-200 bg-white p-1.5 shadow-xl sm:absolute sm:inset-x-auto sm:top-auto sm:right-0 sm:mt-1.5 sm:w-88 dark:border-[#272B36] dark:bg-[#181B22]">
           {searching ? (
             <div className="flex items-center justify-center gap-2 py-6 text-xs text-neutral-500 dark:text-neutral-400">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />

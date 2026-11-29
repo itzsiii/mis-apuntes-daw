@@ -1,8 +1,34 @@
-import { noteSortKey } from './dates';
-import { parseFlashcardsFromContent } from './parseFlashcards';
-import { parseExamFromContent } from './parseExam';
+import { noteSortKey } from './dates.js';
+import { parseFlashcardsFromContent } from './parseFlashcards.js';
+import { parseExamFromContent } from './parseExam.js';
 
 const cache = new Map();
+const STRICT_STORAGE_KEY = 'studynotes-folder-strict';
+
+/**
+ * Carga las preferencias de "Modo estricto" por carpeta desde localStorage.
+ */
+export function loadFolderStrictPrefs() {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = window.localStorage.getItem(STRICT_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
+
+/**
+ * Guarda las preferencias de "Modo estricto" por carpeta en localStorage.
+ */
+export function saveFolderStrictPrefs(prefs) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(STRICT_STORAGE_KEY, JSON.stringify(prefs || {}));
+  } catch {
+    // Ignorar errores de almacenamiento
+  }
+}
 
 /**
  * Cuenta tarjetas y preguntas manuales de un apunte con caché por id + contenido.
@@ -22,27 +48,28 @@ export function getNoteStudyCounts(note) {
 }
 
 /**
- * Cuenta tarjetas y preguntas disponibles en una carpeta (incluye simulacro automático si hay >= 4 tarjetas).
+ * Cuenta tarjetas y preguntas disponibles en una carpeta:
+ * - Si hay preguntas manuales, devuelve SOLO las preguntas manuales.
+ * - Si hay 0 preguntas manuales y NO está en modo estricto, autogenera desde flashcards si suman >= 4.
  */
-export function getFolderStudyCounts(folderNotes) {
+export function getFolderStudyCounts(folderNotes, { strict = false } = {}) {
   let cards = 0;
   let manualQuestions = 0;
-  let cardsWithoutExam = 0;
 
   for (const note of folderNotes) {
     const c = getNoteStudyCounts(note);
     cards += c.cards;
-    if (c.questions > 0) {
-      manualQuestions += c.questions;
-    } else {
-      cardsWithoutExam += c.cards;
-    }
+    manualQuestions += c.questions;
   }
 
-  const autoQuestions = cardsWithoutExam >= 4 ? cardsWithoutExam : 0;
+  if (manualQuestions > 0) {
+    return { cards, questions: manualQuestions };
+  }
+
+  const autoQuestions = !strict && cards >= 4 ? cards : 0;
   return {
     cards,
-    questions: manualQuestions + autoQuestions,
+    questions: autoQuestions,
   };
 }
 

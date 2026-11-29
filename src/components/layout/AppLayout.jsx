@@ -4,11 +4,13 @@ import Topbar from './Topbar';
 
 /**
  * Layout principal. El estado de apertura de la barra lateral lo controla el padre
- * (`sidebarOpen` / `onSidebarOpenChange`); aquí solo se detecta el modo móvil.
+ * (`sidebarOpen` / `onSidebarOpenChange`); cuando `focusMode` está activo, oculta
+ * temporalmente barra lateral y barra superior.
  */
 export default function AppLayout({
   sidebarOpen,
   onSidebarOpenChange,
+  focusMode = false,
   sidebarProps,
   topbarProps,
   children,
@@ -32,23 +34,33 @@ export default function AppLayout({
     if (isMobile) onSidebarOpenChange(false);
   };
 
+  const handleSelectToday = () => {
+    sidebarProps.onSelectToday?.();
+    if (isMobile) onSidebarOpenChange(false);
+  };
+
   return (
-    <div className="flex h-screen w-full overflow-hidden bg-white text-neutral-900 dark:bg-[#191919] dark:text-neutral-100">
-      <Sidebar
-        {...sidebarProps}
-        isOpen={sidebarOpen}
-        isMobile={isMobile}
-        onClose={() => onSidebarOpenChange(false)}
-        onSelectNote={handleSelectNote}
-      />
+    <div className="flex h-screen w-full overflow-hidden bg-white text-neutral-900 dark:bg-[#111318] dark:text-[#E4E4E7]">
+      {!focusMode && (
+        <Sidebar
+          {...sidebarProps}
+          isOpen={sidebarOpen}
+          isMobile={isMobile}
+          onClose={() => onSidebarOpenChange(false)}
+          onSelectNote={handleSelectNote}
+          onSelectToday={handleSelectToday}
+        />
+      )}
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
-        <Topbar
-          {...topbarProps}
-          sidebarOpen={sidebarOpen}
-          onToggleSidebar={() => onSidebarOpenChange(!sidebarOpen)}
-          onSelectSearchResult={handleSelectNote}
-        />
+        {!focusMode && (
+          <Topbar
+            {...topbarProps}
+            sidebarOpen={sidebarOpen}
+            onToggleSidebar={() => onSidebarOpenChange(!sidebarOpen)}
+            onSelectSearchResult={handleSelectNote}
+          />
+        )}
         <main className="min-h-0 flex-1 overflow-hidden">{children}</main>
       </div>
     </div>

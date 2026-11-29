@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { AlertCircle, X } from 'lucide-react';
+import { AlertCircle, Plus, X } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { useLanguage } from '../hooks/useLanguage';
 import { useFolders } from '../hooks/useFolders';
@@ -7,10 +7,11 @@ import { useNotes } from '../hooks/useNotes';
 import { useAutoSave } from '../hooks/useAutoSave';
 import AppLayout from '../components/layout/AppLayout';
 import EditorView from '../components/editor/EditorView';
-import EmptyState from '../components/ui/EmptyState';
+import TodayReviewView from '../components/dashboard/TodayReviewView';
 import ConfirmModal from '../components/ui/ConfirmModal';
 import FlashcardModal from '../components/flashcards/FlashcardModal';
 import AddFlashcardModal from '../components/flashcards/AddFlashcardModal';
+import ManageFlashcardsModal from '../components/flashcards/ManageFlashcardsModal';
 import ExamSimulatorModal from '../components/exam/ExamSimulatorModal';
 import AddExamQuestionModal from '../components/exam/AddExamQuestionModal';
 import OnboardingModal from '../components/onboarding/OnboardingModal';
@@ -20,6 +21,7 @@ import {
   extractCsvBlocks,
   parseFlashcardsFromContent,
   parseFlashcardsFromCsv,
+  replaceCsvCardsInContent,
 } from '../utils/parseFlashcards';
 import { appendExamQuestionToContent, mergeExamStats } from '../utils/parseExam';
 import {
@@ -27,6 +29,18 @@ import {
   getExamQuestionsForNotes,
 } from '../utils/generateAutoExam';
 import { getDawTemplate } from '../utils/seedData';
+import { toDateInputValue } from '../utils/dates';
+import {
+  loadFolderStrictPrefs,
+  saveFolderStrictPrefs,
+} from '../utils/studyCounts';
+import {
+  buildTodayReviewSummary,
+  computeNextCardStat,
+  loadStudyDays,
+  normalizeNoteStatsMap,
+  recordStudyDay,
+} from '../utils/srs';
 
 export default function DashboardPage() {
   const { user, signOut } = useAuth();
@@ -39,17 +53,40 @@ export default function DashboardPage() {
   }, [activeNoteId]);
 
   const [expandedFolders, setExpandedFolders] = useState(() => new Set());
+  const [strictPrefs, setStrictPrefs] = useState(loadFolderStrictPrefs);
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
   );
+  const [focusMode, setFocusMode] = useState(false);
   const [creatingFolderRequest, setCreatingFolderRequest] = useState(false);
   const [confirmState, setConfirmState] = useState(null);
   const [flashcardSession, setFlashcardSession] = useState(null);
   const [examSession, setExamSession] = useState(null);
   const [scanModalState, setScanModalState] = useState(null);
   const [quickAddCardOpen, setQuickAddCardOpen] = useState(false);
+  const [manageCardsOpen, setManageCardsOpen] = useState(false);
   const [quickAddQuestionOpen, setQuickAddQuestionOpen] = useState(false);
   const [actionError, setActionError] = useState('');
+
+  const userId = user?.id || null;
+  const [studyActivity, setStudyActivity] = useState(() => ({
+    userId,
+    days: loadStudyDays(userId),
+  }));
+
+  const studyDays = useMemo(
+    () =>
+      studyActivity.userId === userId
+        ? studyActivity.days
+        : loadStudyDays(userId),
+    [studyActivity, userId]
+  );
+
+  const trackStudyActivity = useCallback(() => {
+    if (!userId) return;
+    const nextDays = recordStudyDay(userId);
+    setStudyActivity({ userId, days: nextDays });
+  }, [userId]);
 
   const {
     notes,
@@ -91,27 +128,68 @@ export default function DashboardPage() {
     [folders, activeNote]
   );
 
-  // Seleccionar la primera nota disponible al iniciar si no hay ninguna activa
+  const effectiveFocusMode = Boolean(activeNote && focusMode);
+  const showOnboarding =
+    !loadingFolders && !foldersError && folders.length === 0;
+
+  // Expandir la primera carpeta en la barra lateral sin forzar apertura de una nota
   useEffect(() => {
-    if (!loadingFolders && !loadingNotes && !activeNoteId && notes.length > 0) {
-      const firstNote = notes[0];
-      setActiveNoteId(firstNote.id);
-      setExpandedFolders((prev) => {
-        const next = new Set(prev);
-        next.add(firstNote.folder_id);
-        return next;
-      });
-    } else if (!loadingFolders && folders.length > 0 && expandedFolders.size === 0) {
+    if (!loadingFolders && folders.length > 0 && expandedFolders.size === 0) {
       setExpandedFolders(new Set([folders[0].id]));
     }
-  }, [loadingFolders, loadingNotes, activeNoteId, notes, folders, expandedFolders.size]);
+  }, [loadingFolders, folders, expandedFolders.size]);
+
+  // Atajos globales del Modo Enfoque: Ctrl+Shift+F (alternar) y Esc (salir)
+  useEffect(() => {
+    const hasOpenModal = Boolean(
+      confirmState ||
+        flashcardSession ||
+        examSession ||
+        scanModalState ||
+        quickAddCardOpen ||
+        manageCardsOpen ||
+        quickAddQuestionOpen ||
+        showOnboarding
+    );
+
+    const handleKeyDown = (e) => {
+      if (
+        (e.ctrlKey || e.metaKey) &&
+        e.shiftKey &&
+        e.key.toLowerCase() === 'f'
+      ) {
+        if (!activeNoteRef.current || hasOpenModal) return;
+        e.preventDefault();
+        setFocusMode((prev) => !prev);
+        return;
+      }
+
+      if (e.key === 'Escape' && effectiveFocusMode && !hasOpenModal) {
+        e.preventDefault();
+        setFocusMode(false);
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [
+    effectiveFocusMode,
+    confirmState,
+    flashcardSession,
+    examSession,
+    scanModalState,
+    quickAddCardOpen,
+    manageCardsOpen,
+    quickAddQuestionOpen,
+    showOnboarding,
+  ]);
 
   // Actualizar título de la pestaña del navegador
   useEffect(() => {
     if (activeNote) {
       document.title = `${activeNote.title || t('common.untitled')} · ${t('app.name')}`;
     } else {
-      document.title = t('app.name');
+      document.title = `${t('sidebar.today')} · ${t('app.name')}`;
     }
     return () => {
       document.title = t('app.name');
@@ -157,6 +235,12 @@ export default function DashboardPage() {
     });
   }, []);
 
+  const handleSelectToday = useCallback(() => {
+    flushPending();
+    setFocusMode(false);
+    setActiveNoteId(null);
+  }, [flushPending]);
+
   const handleCreateFolder = async (name, icon = '📁') => {
     setActionError('');
     try {
@@ -200,6 +284,7 @@ export default function DashboardPage() {
       const created = await createNote(targetFolderId, t('note.newDefault'));
       if (created) {
         setExpandedFolders((prev) => new Set(prev).add(targetFolderId));
+        setFocusMode(false);
         setActiveNoteId(created.id);
         if (window.innerWidth < 1024) {
           setSidebarOpen(false);
@@ -242,14 +327,14 @@ export default function DashboardPage() {
         await deleteFolder(item.id);
         removeNotesByFolder(item.id);
         if (activeNote?.folder_id === item.id) {
-          const remaining = notes.filter((n) => n.folder_id !== item.id);
-          setActiveNoteId(remaining[0]?.id || null);
+          setFocusMode(false);
+          setActiveNoteId(null);
         }
       } else if (type === 'note') {
         await deleteNote(item.id);
         if (activeNoteId === item.id) {
-          const remaining = notes.filter((n) => n.id !== item.id);
-          setActiveNoteId(remaining[0]?.id || null);
+          setFocusMode(false);
+          setActiveNoteId(null);
         }
       }
     } catch (err) {
@@ -296,13 +381,26 @@ export default function DashboardPage() {
   };
 
   // --- Onboarding ---
-  const showOnboarding =
-    !loadingFolders && !foldersError && folders.length === 0;
+  const handleToggleStrictMode = useCallback((folderId) => {
+    setStrictPrefs((prev) => {
+      const next = { ...prev, [folderId]: !prev[folderId] };
+      saveFolderStrictPrefs(next);
+      return next;
+    });
+  }, []);
 
   const handleOnboardingDaw = async () => {
     const template = getDawTemplate(lang);
     const createdFolders = await createFolders(template.folders);
     if (createdFolders.length > 0) {
+      setStrictPrefs((prev) => {
+        const next = { ...prev };
+        for (const f of createdFolders) {
+          next[f.id] = true;
+        }
+        saveFolderStrictPrefs(next);
+        return next;
+      });
       const firstFolder = createdFolders[0];
       const welcome = await createNote(firstFolder.id, template.welcome.title, {
         content: template.welcome.content,
@@ -326,7 +424,7 @@ export default function DashboardPage() {
     }
   };
 
-  // --- Flashcards ---
+  // --- Flashcards y Repetición Espaciada ---
   const statsByNoteId = useMemo(() => {
     const map = {};
     for (const n of notes) {
@@ -335,8 +433,23 @@ export default function DashboardPage() {
     return map;
   }, [notes]);
 
+  const noteRefDatesById = useMemo(() => {
+    const map = {};
+    const today = toDateInputValue();
+    for (const n of notes) {
+      map[n.id] = n.updated_at ? String(n.updated_at).slice(0, 10) : today;
+    }
+    return map;
+  }, [notes]);
+
+  const todaySummary = useMemo(
+    () => buildTodayReviewSummary(folders, notes),
+    [folders, notes]
+  );
+
   const targetNotesForAdd = useMemo(() => {
     if (!flashcardSession) return [];
+    if (flashcardSession.mode === 'today') return [];
     if (flashcardSession.mode === 'folder') {
       return notes.filter((n) => n.folder_id === flashcardSession.folderId);
     }
@@ -407,15 +520,69 @@ export default function DashboardPage() {
     [notes, t]
   );
 
+  const handleStartTodayReview = useCallback(() => {
+    if (todaySummary.dueCards.length === 0) return;
+    setFlashcardSession({
+      sessionKey: `today-${Date.now()}`,
+      mode: 'today',
+      title: t('today.flashcardsTitle'),
+      initialCards: todaySummary.dueCards,
+      targetBlockRef: null,
+    });
+  }, [todaySummary.dueCards, t]);
+
+  const handleReviewAllTodayCards = useCallback(() => {
+    const allCards = todaySummary.folderSummaries.flatMap((f) => f.allCards);
+    if (allCards.length === 0) return;
+    setFlashcardSession({
+      sessionKey: `today-all-${Date.now()}`,
+      mode: 'today',
+      title: t('today.flashcardsTitle'),
+      initialCards: allCards,
+      targetBlockRef: null,
+    });
+  }, [todaySummary.folderSummaries, t]);
+
   const handleMarkFlashcard = useCallback(
-    async (noteId, cardId, status) => {
+    async (noteId, cardOrId, outcome) => {
+      trackStudyActivity();
+      const card =
+        typeof cardOrId === 'object' && cardOrId !== null
+          ? cardOrId
+          : { id: cardOrId };
+
+      const today = toDateInputValue();
+      const refDate = noteRefDatesById[noteId] || today;
+
       try {
-        await updateFlashcardStats(noteId, { [cardId]: status });
+        await updateFlashcardStats(noteId, (prev) => {
+          const normalizedPrev = normalizeNoteStatsMap(prev, refDate, today);
+          const currentEntry =
+            normalizedPrev[card.id] !== undefined
+              ? normalizedPrev[card.id]
+              : card.legacyId
+                ? normalizedPrev[card.legacyId]
+                : null;
+          const nextEntry = computeNextCardStat(
+            currentEntry,
+            outcome,
+            today,
+            refDate
+          );
+          const nextStats = {
+            ...normalizedPrev,
+            [card.id]: nextEntry,
+          };
+          if (card.legacyId && card.legacyId !== card.id) {
+            delete nextStats[card.legacyId];
+          }
+          return nextStats;
+        });
       } catch (err) {
         setActionError(err.message || t('errors.flashcardSave'));
       }
     },
-    [updateFlashcardStats, t]
+    [updateFlashcardStats, noteRefDatesById, trackStudyActivity, t]
   );
 
   const handleResetFlashcards = useCallback(
@@ -424,16 +591,17 @@ export default function DashboardPage() {
       for (const c of cardsToReset) {
         if (!c.noteId) continue;
         if (!grouped.has(c.noteId)) grouped.set(c.noteId, []);
-        grouped.get(c.noteId).push(c.id);
+        grouped.get(c.noteId).push(c);
       }
 
       try {
         await Promise.all(
-          Array.from(grouped.entries()).map(([noteId, cardIds]) =>
+          Array.from(grouped.entries()).map(([noteId, cardList]) =>
             updateFlashcardStats(noteId, (prev) => {
               const next = { ...prev };
-              for (const id of cardIds) {
-                delete next[id];
+              for (const c of cardList) {
+                delete next[c.id];
+                if (c.legacyId) delete next[c.legacyId];
               }
               return next;
             })
@@ -478,7 +646,10 @@ export default function DashboardPage() {
   const handleOpenNoteExam = useCallback(() => {
     const current = activeNoteRef.current;
     if (!current) return;
-    const { questions } = getExamQuestionsForNote(current, lang);
+    const isStrict = Boolean(strictPrefs?.[current.folder_id]);
+    const { questions } = getExamQuestionsForNote(current, lang, {
+      strict: isStrict,
+    });
     setExamSession({
       sessionKey: `exam-note-${current.id}-${Date.now()}`,
       mode: 'note',
@@ -486,13 +657,16 @@ export default function DashboardPage() {
       title: t('exam.noteTitle', { title: current.title || t('common.untitled') }),
       questions,
     });
-  }, [t, lang]);
+  }, [t, lang, strictPrefs]);
 
   const handleStartFolderExam = useCallback(
     (folder) => {
       if (!folder) return;
       const folderNotes = notes.filter((n) => n.folder_id === folder.id);
-      const allQuestions = getExamQuestionsForNotes(folderNotes, lang);
+      const isStrict = Boolean(strictPrefs?.[folder.id]);
+      const allQuestions = getExamQuestionsForNotes(folderNotes, lang, {
+        strict: isStrict,
+      });
       const folderLabel = `${folder.icon ? `${folder.icon} ` : ''}${folder.name}`;
       setExamSession({
         sessionKey: `exam-folder-${folder.id}-${Date.now()}`,
@@ -502,7 +676,7 @@ export default function DashboardPage() {
         questions: allQuestions,
       });
     },
-    [notes, t, lang]
+    [notes, t, lang, strictPrefs]
   );
 
   const handleQuickAddCard = useCallback(
@@ -521,6 +695,38 @@ export default function DashboardPage() {
     [handleChangeContent, t]
   );
 
+  const activeNoteCards = useMemo(
+    () =>
+      activeNote ? parseFlashcardsFromContent(activeNote.content || '', activeNote) : [],
+    [activeNote]
+  );
+
+  const handleSaveManagedCards = useCallback(
+    (updatedCards) => {
+      const current = activeNoteRef.current;
+      if (!current) return;
+      const updatedContent = replaceCsvCardsInContent(
+        current.content || '',
+        updatedCards,
+        t('flashcards.csvHeader')
+      );
+      handleChangeContent(updatedContent);
+    },
+    [handleChangeContent, t]
+  );
+
+  const handleMarkQuestionDoubt = useCallback(
+    (question) => {
+      if (!question?.isAuto || !question?.noteId || !question?.cardId) return;
+      handleMarkFlashcard(
+        question.noteId,
+        { id: question.cardId, legacyId: question.cardLegacyId },
+        'review'
+      );
+    },
+    [handleMarkFlashcard]
+  );
+
   const handleQuickAddExamQuestion = useCallback(
     async (questionData) => {
       const current = activeNoteRef.current;
@@ -537,6 +743,7 @@ export default function DashboardPage() {
 
   const handleCompleteExamAttempt = useCallback(
     async (correct, total) => {
+      trackStudyActivity();
       if (!examSession || examSession.mode !== 'note' || !examSession.noteId) return;
       try {
         await updateExamStats(examSession.noteId, (prev) =>
@@ -546,10 +753,10 @@ export default function DashboardPage() {
         setActionError(err.message || t('errors.examSave'));
       }
     },
-    [examSession, updateExamStats, t]
+    [examSession, updateExamStats, trackStudyActivity, t]
   );
 
-  // --- Escáner IA ---
+  // --- Escáner / Pegar apuntes ---
   const handleOpenScanModal = useCallback((defaultFolderId) => {
     setScanModalState({
       key: `scan-${Date.now()}`,
@@ -563,6 +770,7 @@ export default function DashboardPage() {
       const created = await createNote(folderId, title, { content, noteDate });
       if (created) {
         setExpandedFolders((prev) => new Set(prev).add(folderId));
+        setFocusMode(false);
         setActiveNoteId(created.id);
         if (window.innerWidth < 1024) {
           setSidebarOpen(false);
@@ -570,6 +778,19 @@ export default function DashboardPage() {
       }
     },
     [createNote, flushPending]
+  );
+
+  const handleOpenFirstFolderNote = useCallback(
+    (folderId) => {
+      setExpandedFolders((prev) => new Set(prev).add(folderId));
+      const firstNote = notes.find((n) => n.folder_id === folderId);
+      if (firstNote) {
+        setActiveNoteId(firstNote.id);
+      } else {
+        setSidebarOpen(true);
+      }
+    },
+    [notes]
   );
 
   const displayedError =
@@ -587,6 +808,7 @@ export default function DashboardPage() {
       <AppLayout
         sidebarOpen={sidebarOpen}
         onSidebarOpenChange={setSidebarOpen}
+        focusMode={effectiveFocusMode}
         sidebarProps={{
           userEmail: user?.email,
           onSignOut: handleSignOut,
@@ -595,6 +817,11 @@ export default function DashboardPage() {
           loading: loadingFolders || loadingNotes,
           expandedFolders,
           activeNoteId: activeNote?.id,
+          strictPrefs,
+          onToggleStrictMode: handleToggleStrictMode,
+          isTodayView: !activeNote,
+          todayDueCount: todaySummary.dueCount,
+          onSelectToday: handleSelectToday,
           onToggleExpand: handleToggleExpand,
           onSelectNote: handleSelectNote,
           onCreateFolder: handleCreateFolder,
@@ -639,6 +866,9 @@ export default function DashboardPage() {
             {activeNote ? (
               <EditorView
                 note={activeNote}
+                strictFolderMode={Boolean(strictPrefs?.[activeNote.folder_id])}
+                focusMode={effectiveFocusMode}
+                onToggleFocusMode={() => setFocusMode((prev) => !prev)}
                 onChangeTitle={handleChangeTitle}
                 onChangeContent={handleChangeContent}
                 onChangeDate={handleChangeDate}
@@ -647,10 +877,18 @@ export default function DashboardPage() {
                 onStudyCsvBlock={handleStudyCsvBlock}
                 onQuickAddCard={() => setQuickAddCardOpen(true)}
                 onQuickAddQuestion={() => setQuickAddQuestionOpen(true)}
+                onManageCards={() => setManageCardsOpen(true)}
               />
             ) : (
-              <EmptyState
+              <TodayReviewView
+                summary={todaySummary}
+                studyDays={studyDays}
                 hasFolders={folders.length > 0}
+                onStartTodayReview={handleStartTodayReview}
+                onReviewAllCards={handleReviewAllTodayCards}
+                onStudyFolder={(item) => handleStudyFolderFlashcards(item.folder)}
+                onOpenFirstFolderNote={handleOpenFirstFolderNote}
+                onScanNotes={() => handleOpenScanModal(folders[0]?.id || null)}
                 onCreateNote={
                   folders.length > 0 ? () => handleCreateNote(folders[0].id) : null
                 }
@@ -687,6 +925,7 @@ export default function DashboardPage() {
           title={flashcardSession.title}
           cards={flashcardSession.initialCards}
           statsByNoteId={statsByNoteId}
+          noteRefDatesById={noteRefDatesById}
           targetNotesForAdd={targetNotesForAdd}
           targetCsvBody={flashcardSession.targetBlockRef}
           onMarkCard={handleMarkFlashcard}
@@ -704,6 +943,7 @@ export default function DashboardPage() {
           questions={examSession.questions}
           bestStats={examBestStats}
           onCompleteAttempt={handleCompleteExamAttempt}
+          onMarkQuestionDoubt={handleMarkQuestionDoubt}
           onOpenAddQuestion={
             examSession.mode === 'note' ? () => setQuickAddQuestionOpen(true) : null
           }
@@ -715,6 +955,39 @@ export default function DashboardPage() {
         onClose={() => setQuickAddCardOpen(false)}
         onAdd={handleQuickAddCard}
       />
+
+      {manageCardsOpen && activeNote && (
+        <ManageFlashcardsModal
+          key={`manage-${activeNote.id}`}
+          isOpen
+          onClose={() => setManageCardsOpen(false)}
+          noteTitle={activeNote.title || t('common.untitled')}
+          cards={activeNoteCards}
+          onSaveCards={handleSaveManagedCards}
+        />
+      )}
+
+      {/* Botón flotante móvil (< 1024px) para importar o pegar apuntes sin abrir el menú lateral */}
+      {!effectiveFocusMode &&
+        folders.length > 0 &&
+        !sidebarOpen &&
+        !scanModalState &&
+        !flashcardSession &&
+        !examSession &&
+        !manageCardsOpen &&
+        !quickAddCardOpen &&
+        !quickAddQuestionOpen &&
+        !confirmState &&
+        !showOnboarding && (
+          <button
+            type="button"
+            onClick={() => handleOpenScanModal(activeFolder?.id || folders[0]?.id || null)}
+            className="fixed right-4 bottom-5 z-20 inline-flex items-center gap-1.5 rounded-full bg-neutral-900 px-4 py-2.5 text-xs font-semibold text-white shadow-lg transition-transform hover:scale-[1.02] hover:bg-neutral-800 active:scale-[0.98] lg:hidden dark:border dark:border-[#2E3442] dark:bg-[#181B22] dark:text-[#E4E4E7] dark:hover:bg-[#222733]"
+          >
+            <Plus className="h-4 w-4" />
+            <span>{t('editor.mobileImportFab')}</span>
+          </button>
+        )}
 
       <AddExamQuestionModal
         isOpen={quickAddQuestionOpen}
@@ -729,6 +1002,7 @@ export default function DashboardPage() {
           onClose={() => setScanModalState(null)}
           folders={folders}
           defaultFolderId={scanModalState.defaultFolderId || activeFolder?.id}
+          strictByFolderId={strictPrefs}
           onSaveScannedNote={handleSaveScannedNote}
         />
       )}

@@ -1,4 +1,4 @@
-import { hashText } from './hash.js';
+import { hashText, rawHashText } from './hash.js';
 
 const KNOWN_HEADER_COL1 = new Set([
   'concepto/sintaxis',
@@ -93,24 +93,126 @@ export function parseCsvMatrix(csvText) {
   return rows;
 }
 
+const FENCE_LINE_RE = /^\s{0,3}(`{3,}|~{3,})(.*)$/;
+const MARKDOWN_HEADING_RE = /^#{1,6}\s+/;
+const FLASHCARD_HEADING_RE =
+  /^#{1,6}\s+.*(?:exportaci[oó]n\s+para\s+flashcards|tarjetas\s+de\s+estudio|flashcards|study\s+cards)/i;
+
 /**
- * Extrae todos los bloques de código ```csv ... ``` de un documento Markdown.
+ * Comprueba si un documento Markdown contiene una sección explícita de flashcards.
+ */
+export function hasFlashcardHeading(markdownContent) {
+  if (!markdownContent || typeof markdownContent !== 'string') return false;
+  const lines = markdownContent.replace(/\r\n/g, '\n').split('\n');
+  let fence = null;
+  for (const line of lines) {
+    const fm = FENCE_LINE_RE.exec(line);
+    if (fence) {
+      if (fm && fm[1][0] === fence.char && fm[1].length >= fence.len && !fm[2].trim()) {
+        fence = null;
+      }
+      continue;
+    }
+    if (fm) {
+      fence = { char: fm[1][0], len: fm[1].length };
+      continue;
+    }
+    if (FLASHCARD_HEADING_RE.test(line)) return true;
+  }
+  return false;
+}
+
+/**
+ * Extrae todos los bloques de código ```csv ... ``` de un documento Markdown
+ * ignorando cualquier falsa coincidencia dentro de otros bloques de código.
  */
 export function extractCsvBlocks(markdownContent) {
   if (!markdownContent || typeof markdownContent !== 'string') return [];
 
+  const text = markdownContent.replace(/\r\n/g, '\n');
+  const lines = text.split('\n');
   const blocks = [];
-  const regex = /^[ \t]*(`{3,})csv[ \t]*\r?\n([\s\S]*?)^[ \t]*\1[ \t]*$/gm;
-  let match;
 
-  while ((match = regex.exec(markdownContent)) !== null) {
-    blocks.push({
-      fullMatch: match[0],
-      fence: match[1],
-      body: match[2],
-      startIndex: match.index,
-      endIndex: match.index + match[0].length,
-    });
+  let offset = 0;
+  let outerFence = null;
+  let csvStart = -1;
+  let csvFence = '';
+  let csvBodyLines = [];
+  let inFlashcardSection = false;
+  let sawFlashcardSection = false;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const lineStart = offset;
+    offset += line.length + 1;
+
+    // Dentro de un bloque csv abierto
+    if (csvStart !== -1) {
+      const closeMatch = /^\s{0,3}(`{3,}|~{3,})\s*$/.exec(line);
+      if (
+        closeMatch &&
+        closeMatch[1][0] === csvFence[0] &&
+        closeMatch[1].length >= csvFence.length
+      ) {
+        const blockEnd = lineStart + line.length;
+        blocks.push({
+          fullMatch: text.slice(csvStart, blockEnd),
+          fence: csvFence,
+          body: `${csvBodyLines.join('\n')}${csvBodyLines.length ? '\n' : ''}`,
+          startIndex: csvStart,
+          endIndex: blockEnd,
+          inFlashcardSection,
+        });
+        csvStart = -1;
+        csvFence = '';
+        csvBodyLines = [];
+      } else {
+        csvBodyLines.push(line);
+      }
+      continue;
+    }
+
+    // Dentro de otro bloque de código no-csv
+    if (outerFence) {
+      const closeMatch = /^\s{0,3}(`{3,}|~{3,})\s*$/.exec(line);
+      if (
+        closeMatch &&
+        closeMatch[1][0] === outerFence.char &&
+        closeMatch[1].length >= outerFence.len
+      ) {
+        outerFence = null;
+      }
+      continue;
+    }
+
+    const fenceMatch = FENCE_LINE_RE.exec(line);
+    if (fenceMatch) {
+      const fenceChars = fenceMatch[1];
+      const info = fenceMatch[2].trim().toLowerCase();
+      if (info === 'csv') {
+        csvStart = lineStart;
+        csvFence = fenceChars;
+        csvBodyLines = [];
+      } else {
+        outerFence = { char: fenceChars[0], len: fenceChars.length };
+      }
+      continue;
+    }
+
+    if (MARKDOWN_HEADING_RE.test(line)) {
+      if (FLASHCARD_HEADING_RE.test(line)) {
+        inFlashcardSection = true;
+        sawFlashcardSection = true;
+      } else {
+        inFlashcardSection = false;
+      }
+    }
+  }
+
+  // Si existe al menos una sección explícita de Flashcards, extraer únicamente los bloques ```csv
+  // contenidos dentro de dicha(s) sección(es) hasta el siguiente encabezado Markdown.
+  if (sawFlashcardSection) {
+    return blocks.filter((b) => b.inFlashcardSection);
   }
 
   return blocks;
@@ -119,7 +221,11 @@ export function extractCsvBlocks(markdownContent) {
 /**
  * Convierte un texto CSV en tarjetas { id, front, back }, ignorando la cabecera si está presente.
  */
-export function parseFlashcardsFromCsv(csvText, seenIds = new Set()) {
+export function parseFlashcardsFromCsv(
+  csvText,
+  seenIds = new Set(),
+  legacySeenIds = new Set()
+) {
   const rows = parseCsvMatrix(csvText);
   if (rows.length === 0) return [];
 
@@ -143,8 +249,18 @@ export function parseFlashcardsFromCsv(csvText, seenIds = new Set()) {
     }
     seenIds.add(uniqueId);
 
+    const legacyBaseId = `fc_${rawHashText(`${front}\u0000${back}`)}`;
+    let legacyUniqueId = legacyBaseId;
+    let legacySuffix = 1;
+    while (legacySeenIds.has(legacyUniqueId)) {
+      legacyUniqueId = `${legacyBaseId}_${legacySuffix}`;
+      legacySuffix += 1;
+    }
+    legacySeenIds.add(legacyUniqueId);
+
     cards.push({
       id: uniqueId,
+      ...(legacyUniqueId !== uniqueId ? { legacyId: legacyUniqueId } : {}),
       front,
       back,
     });
@@ -161,10 +277,11 @@ export function parseFlashcardsFromContent(content, noteMeta = null) {
   if (blocks.length === 0) return [];
 
   const seenIds = new Set();
+  const legacySeenIds = new Set();
   const allCards = [];
 
   for (const block of blocks) {
-    const cards = parseFlashcardsFromCsv(block.body, seenIds);
+    const cards = parseFlashcardsFromCsv(block.body, seenIds, legacySeenIds);
     for (const card of cards) {
       allCards.push(
         noteMeta
@@ -181,49 +298,40 @@ export function parseFlashcardsFromContent(content, noteMeta = null) {
   return allCards;
 }
 
-const FLASHCARD_HEADING_RE =
-  /^#{1,6}\s+.*(?:flashcards|tarjetas\s+de\s+estudio|exportaci[oó]n\s+para\s+flashcards)/i;
-
 /**
  * Elimina los bloques ```csv (y su encabezado de sección de flashcards inmediato si existe)
  * para mostrarlos como tarjeta visual interactiva en modo lectura.
+ * Si el apunte tiene sección explícita de Flashcards, conserva otros bloques csv (ej. ejemplos de código).
  */
 export function stripFlashcardBlocks(content) {
   if (!content) return content;
+  const targets = extractCsvBlocks(content);
+  if (targets.length === 0) return content;
+
   const lines = content.replace(/\r\n/g, '\n').split('\n');
-  const out = [];
-  let inCsvFence = false;
-  let fenceLen = 3;
+  const text = lines.join('\n');
+  const removeRanges = [];
 
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
-
-    if (inCsvFence) {
-      const closeMatch = /^\s{0,3}(`{3,})\s*$/.exec(line);
-      if (closeMatch && closeMatch[1].length >= fenceLen) {
-        inCsvFence = false;
-      }
-      continue;
+  for (const blk of targets) {
+    let start = blk.startIndex;
+    // Retrocede para incluir un encabezado inmediato de Flashcards si precede al bloque
+    const prefixLines = text.slice(0, start).split('\n');
+    let j = prefixLines.length - 1;
+    while (j >= 0 && prefixLines[j].trim() === '') j -= 1;
+    if (j >= 0 && FLASHCARD_HEADING_RE.test(prefixLines[j])) {
+      start = prefixLines.slice(0, j).join('\n').length;
+      if (start > 0) start += 1;
     }
-
-    const openMatch = /^\s{0,3}(`{3,})csv[ \t]*$/i.exec(line);
-    if (openMatch) {
-      inCsvFence = true;
-      fenceLen = openMatch[1].length;
-
-      // Si justo antes del bloque csv solo había líneas vacías y un encabezado de flashcards, quitarlo
-      let j = out.length - 1;
-      while (j >= 0 && out[j].trim() === '') j -= 1;
-      if (j >= 0 && FLASHCARD_HEADING_RE.test(out[j])) {
-        out.length = j;
-      }
-      continue;
-    }
-
-    out.push(line);
+    removeRanges.push({ start, end: blk.endIndex });
   }
 
-  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+  let out = text;
+  for (let i = removeRanges.length - 1; i >= 0; i -= 1) {
+    const { start, end } = removeRanges[i];
+    out = `${out.slice(0, start)}${out.slice(end)}`;
+  }
+
+  return out.replace(/\n{3,}/g, '\n\n').trim();
 }
 
 /**
@@ -278,4 +386,61 @@ export function appendCardToCsvContent(
     replacementBlock +
     safeContent.slice(targetBlock.endIndex)
   );
+}
+
+/**
+ * Reescribe de forma segura el bloque ```csv de un apunte a partir de una lista editable
+ * de tarjetas { front, back }, escapando comillas y comas automáticamente.
+ */
+export function replaceCsvCardsInContent(
+  markdownContent,
+  cards = [],
+  headerLine = 'Concepto,Explicación'
+) {
+  const safeContent = markdownContent ?? '';
+  const validCards = cards
+    .map((c) => ({
+      front: String(c?.front ?? '').trim(),
+      back: String(c?.back ?? '').trim(),
+    }))
+    .filter((c) => c.front && c.back);
+
+  const blocks = extractCsvBlocks(safeContent);
+
+  if (validCards.length === 0) {
+    if (blocks.length === 0) return safeContent;
+    const stripped = stripFlashcardBlocks(safeContent);
+    return stripped ? `${stripped}\n` : '';
+  }
+
+  const csvRows = validCards.map(
+    (c) => `${escapeCsvField(c.front)},${escapeCsvField(c.back)}`
+  );
+
+  if (blocks.length === 0) {
+    const separator = safeContent.trim().length > 0 ? '\n\n' : '';
+    return `${safeContent.trimEnd()}${separator}\`\`\`csv\n${headerLine}\n${csvRows.join('\n')}\n\`\`\`\n`;
+  }
+
+  // Consolida primero bloques secundarios si existiera más de uno
+  let updated = safeContent;
+  for (let i = blocks.length - 1; i >= 1; i -= 1) {
+    const b = blocks[i];
+    updated = `${updated.slice(0, b.startIndex).trimEnd()}\n\n${updated.slice(b.endIndex).trimStart()}`;
+  }
+
+  const first = blocks[0];
+  const existingRows = parseCsvMatrix(first.body);
+  const resolvedHeader =
+    existingRows.length > 0 && isFlashcardHeaderRow(existingRows[0])
+      ? existingRows[0].map(escapeCsvField).join(',')
+      : headerLine;
+
+  const replacementBlock = `${first.fence}csv\n${resolvedHeader}\n${csvRows.join('\n')}\n${first.fence}`;
+
+  return (
+    updated.slice(0, first.startIndex) +
+    replacementBlock +
+    updated.slice(first.endIndex)
+  ).replace(/\n{3,}/g, '\n\n');
 }

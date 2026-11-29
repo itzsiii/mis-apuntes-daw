@@ -2,15 +2,16 @@ import { hashText } from './hash.js';
 
 const HEADING_RE = /^(#{1,6})\s+(.*)$/;
 const FENCE_RE = /^\s{0,3}(`{3,}|~{3,})/;
+const HORIZONTAL_RULE_RE = /^\s*(?:[-*_]\s*){3,}$/;
 
 const EXAM_TITLE_RE =
   /(?:simulador\s+de\s+examen|simulacro\s+de\s+examen|autoevaluaci[oó]n|exam\s+simulator|practice\s+exam|\bquiz\b)/i;
 
 const ANSWERS_HEADING_RE =
-  /^#{1,6}\s+.*(?:respuestas?\s+correctas?|correct\s+answers?)/i;
+  /^#{1,6}\s+.*(?:respuestas?\s+correctas?(?:\s+del\s+(?:simulador|examen))?|correct\s+answers?)/i;
 
 const ANSWERS_BOLD_RE =
-  /^\s*(?:[-*+]\s+)?(?:\*\*|__)\s*[^\p{L}\p{N}\n]*(?:respuestas?\s+correctas?|correct\s+answers?)\s*:?\s*(?:\*\*|__)\s*:?\s*$/iu;
+  /^\s*(?:[-*+]\s+)?[^\p{L}\p{N}\n]*(?:\*\*|__)?\s*[^\p{L}\p{N}\n]*(?:respuestas?\s+correctas?(?:\s+del\s+(?:simulador|examen))?|correct\s+answers?(?:\s+(?:of|for)\s+(?:the\s+)?(?:exam|simulator))?)\s*:?\s*(?:\*\*|__)?\s*:?\s*$/iu;
 
 const QUESTION_START_RE =
   /^\s*(?:[-*+]\s+)?(?:#{1,6}\s*)?(?:\*\*|__)?\s*(?:Pregunta|Question)\s+(\d+)\s*(?:\*\*|__)?\s*[.:)\-–—]*\s*(?:\*\*|__)?\s*(.*)$/iu;
@@ -19,7 +20,7 @@ const OPTION_RE =
   /^\s*(?:[-*+]\s+)?(?:\*\*|__)?\(?([A-Da-d])(?:\*\*|__)?[.):](?:\*\*|__)?\s+(.*)$/u;
 
 const ANSWER_RE =
-  /^\s*(?:[-*+]\s+)?(?:\*\*|__)?\s*(?:(?:Pregunta|Respuesta|Question|Answer)\s*)?(\d+)\s*(?:\*\*|__)?\s*[:.\-–—)]\s*(?:\*\*|__)?\s*\(?([A-Da-d])\)?(?![\p{L}\p{N}])(?:\*\*|__)?\s*[.:\-–—)]*\s*(.*)$/iu;
+  /^\s*(?:[-*+]\s+)?(?:\*\*|__)?\s*(?:(?:Pregunta|Respuesta|Question|Answer)\s*)?(\d+)\s*(?:\*\*|__)?\s*[:.\-–—)]\s*(?:\*\*|__)?\s*\(?([A-Da-d])\)?(?![\p{L}\p{N}])(?:\*\*|__|\s)*[.:\-–—)]*(?:\*\*|__)?\s*(.*)$/iu;
 
 function analyzeLines(lines) {
   let fence = null;
@@ -29,30 +30,37 @@ function analyzeLines(lines) {
       if (fenceMatch && fenceMatch[1][0] === fence.char && fenceMatch[1].length >= fence.len) {
         fence = null;
       }
-      return { inFence: true, level: 0, kind: null };
+      return { inFence: true, isHeading: false, level: 0, kind: null };
     }
     if (fenceMatch) {
       fence = { char: fenceMatch[1][0], len: fenceMatch[1].length };
-      return { inFence: true, level: 0, kind: null };
-    }
-
-    if (ANSWERS_BOLD_RE.test(line)) {
-      return { inFence: false, level: 6, kind: 'answers' };
+      return { inFence: true, isHeading: false, level: 0, kind: null };
     }
 
     const heading = HEADING_RE.exec(line);
-    if (!heading) return { inFence: false, level: 0, kind: null };
+    if (heading) {
+      let kind = null;
+      if (ANSWERS_HEADING_RE.test(line)) kind = 'answers';
+      else if (EXAM_TITLE_RE.test(heading[2])) kind = 'exam';
+      return {
+        inFence: false,
+        isHeading: true,
+        level: heading[1].length,
+        kind,
+      };
+    }
 
-    let kind = null;
-    if (ANSWERS_HEADING_RE.test(line)) kind = 'answers';
-    else if (EXAM_TITLE_RE.test(heading[2])) kind = 'exam';
-    return { inFence: false, level: heading[1].length, kind };
+    if (ANSWERS_BOLD_RE.test(line)) {
+      return { inFence: false, isHeading: false, level: 6, kind: 'answers' };
+    }
+
+    return { inFence: false, isHeading: false, level: 0, kind: null };
   });
 }
 
-function findSectionEnd(meta, startIdx, baseLevel) {
+function findNextHeadingEnd(meta, startIdx) {
   for (let k = startIdx + 1; k < meta.length; k += 1) {
-    if (meta[k].level && meta[k].level <= baseLevel) return k;
+    if (meta[k].isHeading && meta[k].kind !== 'answers') return k;
   }
   return meta.length;
 }
@@ -71,6 +79,11 @@ function parseQuestionsBlock(lines, meta, from, to) {
   for (let i = from; i < to; i += 1) {
     const line = lines[i];
     const inFence = meta[i].inFence;
+
+    if (!inFence && HORIZONTAL_RULE_RE.test(line)) {
+      lastOption = null;
+      continue;
+    }
 
     if (!inFence) {
       const q = QUESTION_START_RE.exec(line);
@@ -112,6 +125,10 @@ function parseAnswersBlock(lines, meta, from, to) {
   let current = null;
 
   for (let i = from; i < to; i += 1) {
+    if (!meta[i].inFence && HORIZONTAL_RULE_RE.test(lines[i])) {
+      current = null;
+      continue;
+    }
     if (meta[i].inFence) {
       if (current) current.explanationLines.push(lines[i]);
       continue;
@@ -139,6 +156,15 @@ function parseAnswersBlock(lines, meta, from, to) {
 }
 
 /**
+ * Comprueba si el apunte contiene una sección explícita de Simulador de Examen.
+ */
+export function hasExamSection(content) {
+  if (!content || typeof content !== 'string') return false;
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  return analyzeLines(lines).some((m) => m.kind === 'exam');
+}
+
+/**
  * Extrae preguntas de examen de cualquier sección reconocida (Simulador/Simulacro de Examen,
  * Autoevaluación, Exam Simulator, Practice Exam, Quiz) con sus respuestas correctas.
  */
@@ -153,18 +179,16 @@ export function parseExamFromContent(content, noteMeta = null) {
   for (let i = 0; i < lines.length; i += 1) {
     if (meta[i].kind !== 'exam') continue;
 
-    const examLevel = meta[i].level;
     let questionsEnd = lines.length;
     let answersStart = -1;
 
     for (let j = i + 1; j < lines.length; j += 1) {
-      if (!meta[j].level) continue;
       if (meta[j].kind === 'answers') {
         answersStart = j;
         questionsEnd = j;
         break;
       }
-      if (meta[j].kind === 'exam' || meta[j].level <= examLevel) {
+      if (meta[j].isHeading) {
         questionsEnd = j;
         break;
       }
@@ -172,8 +196,7 @@ export function parseExamFromContent(content, noteMeta = null) {
 
     if (answersStart === -1) continue;
 
-    const answersBaseLevel = Math.min(examLevel, meta[answersStart].level);
-    const answersEnd = findSectionEnd(meta, answersStart, answersBaseLevel);
+    const answersEnd = findNextHeadingEnd(meta, answersStart);
     const rawQuestions = parseQuestionsBlock(lines, meta, i + 1, questionsEnd);
     const answers = parseAnswersBlock(lines, meta, answersStart + 1, answersEnd);
 
@@ -222,7 +245,7 @@ export function stripExamAnswers(content) {
 
   for (let i = 0; i < lines.length; i += 1) {
     if (meta[i].kind === 'answers') {
-      i = findSectionEnd(meta, i, meta[i].level) - 1;
+      i = findNextHeadingEnd(meta, i) - 1;
       continue;
     }
     out.push(lines[i]);
@@ -232,7 +255,7 @@ export function stripExamAnswers(content) {
 
 /**
  * Elimina por completo las secciones de Simulador de Examen + Respuestas para mostrar la
- * tarjeta visual interactiva en modo lectura limpia.
+ * tarjeta visual interactiva en modo lectura limpia, deteniéndose justo ante el siguiente encabezado.
  */
 export function stripExamSections(content) {
   if (!content) return content;
@@ -241,12 +264,8 @@ export function stripExamSections(content) {
   const out = [];
 
   for (let i = 0; i < lines.length; i += 1) {
-    if (meta[i].kind === 'exam') {
-      i = findSectionEnd(meta, i, meta[i].level) - 1;
-      continue;
-    }
-    if (meta[i].kind === 'answers') {
-      i = findSectionEnd(meta, i, meta[i].level) - 1;
+    if (meta[i].kind === 'exam' || meta[i].kind === 'answers') {
+      i = findNextHeadingEnd(meta, i) - 1;
       continue;
     }
     out.push(lines[i]);
@@ -320,7 +339,7 @@ export function appendExamQuestionToContent(
 
   // Si ya existen ambas secciones, insertamos la pregunta antes de respuestas y la solución al final de respuestas
   if (examIdx !== -1 && answersIdx !== -1 && answersIdx > examIdx) {
-    const answersEnd = findSectionEnd(meta, answersIdx, meta[answersIdx].level);
+    const answersEnd = findNextHeadingEnd(meta, answersIdx);
 
     const beforeAnswers = lines.slice(0, answersIdx);
     while (beforeAnswers.length > 0 && beforeAnswers[beforeAnswers.length - 1].trim() === '') {
