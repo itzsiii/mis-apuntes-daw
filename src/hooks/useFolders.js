@@ -1,21 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '../lib/supabase';
-import { INITIAL_FOLDERS, WELCOME_NOTE } from '../utils/seedData';
 
-export function useFolders(user, { onSeeded } = {}) {
+export function useFolders(user) {
   const userId = user?.id;
   const [folders, setFolders] = useState([]);
   const [loading, setLoading] = useState(Boolean(userId));
   const [error, setError] = useState(null);
-
-  // Protege contra doble ejecución en React.StrictMode para no duplicar carpetas semilla
-  const seedGuardRef = useRef(new Set());
-  const seedingInFlightRef = useRef(false);
-  const onSeededRef = useRef(onSeeded);
-
-  useEffect(() => {
-    onSeededRef.current = onSeeded;
-  }, [onSeeded]);
 
   const fetchFolders = useCallback(async () => {
     if (!userId) {
@@ -35,68 +25,10 @@ export function useFolders(user, { onSeeded } = {}) {
         .order('created_at', { ascending: true });
 
       if (fetchError) throw fetchError;
-
-      if (
-        (!data || data.length === 0) &&
-        !seedGuardRef.current.has(userId) &&
-        !seedingInFlightRef.current
-      ) {
-        seedGuardRef.current.add(userId);
-        seedingInFlightRef.current = true;
-
-        try {
-          const foldersPayload = INITIAL_FOLDERS.map((item) => ({
-            user_id: userId,
-            name: item.name,
-            icon: item.icon,
-          }));
-
-          const { data: createdFolders, error: seedFoldersError } = await supabase
-            .from('folders')
-            .insert(foldersPayload)
-            .select();
-
-          if (seedFoldersError) throw seedFoldersError;
-
-          const orderMap = new Map(
-            INITIAL_FOLDERS.map((item, idx) => [item.name, idx])
-          );
-          const sortedFolders = [...(createdFolders || [])].sort(
-            (a, b) => (orderMap.get(a.name) ?? 99) - (orderMap.get(b.name) ?? 99)
-          );
-          setFolders(sortedFolders);
-
-          if (sortedFolders.length > 0) {
-            const firstFolder = sortedFolders[0];
-            const { data: welcomeNote, error: seedNoteError } = await supabase
-              .from('notes')
-              .insert({
-                user_id: userId,
-                folder_id: firstFolder.id,
-                title: WELCOME_NOTE.title,
-                content: WELCOME_NOTE.content,
-              })
-              .select()
-              .single();
-
-            if (seedNoteError) throw seedNoteError;
-
-            if (onSeededRef.current) {
-              onSeededRef.current(sortedFolders, welcomeNote);
-            }
-          }
-        } catch (seedErr) {
-          seedGuardRef.current.delete(userId);
-          throw seedErr;
-        } finally {
-          seedingInFlightRef.current = false;
-        }
-      } else {
-        setFolders(data || []);
-      }
+      setFolders(data || []);
     } catch (err) {
       console.error('Error al cargar carpetas:', err);
-      setError(err.message || 'Error al cargar las carpetas.');
+      setError(err);
     } finally {
       setLoading(false);
     }
@@ -150,11 +82,7 @@ export function useFolders(user, { onSeeded } = {}) {
 
     const { data, error: insertError } = await supabase
       .from('folders')
-      .insert({
-        user_id: userId,
-        name: trimmed,
-        icon,
-      })
+      .insert({ user_id: userId, name: trimmed, icon })
       .select()
       .single();
 
@@ -162,6 +90,35 @@ export function useFolders(user, { onSeeded } = {}) {
 
     setFolders((prev) => (prev.some((f) => f.id === data.id) ? prev : [...prev, data]));
     return data;
+  };
+
+  /**
+   * Crea varias carpetas de una vez conservando el orden recibido ([{ name, icon }]).
+   */
+  const createFolders = async (items) => {
+    if (!userId) return [];
+    const payload = items
+      .map((item) => ({
+        user_id: userId,
+        name: (item.name || '').trim(),
+        icon: item.icon || '📁',
+      }))
+      .filter((item) => item.name);
+    if (payload.length === 0) return [];
+
+    const { data, error: insertError } = await supabase
+      .from('folders')
+      .insert(payload)
+      .select();
+
+    if (insertError) throw insertError;
+
+    const order = new Map(payload.map((item, idx) => [item.name, idx]));
+    const sorted = [...(data || [])].sort(
+      (a, b) => (order.get(a.name) ?? 99) - (order.get(b.name) ?? 99)
+    );
+    setFolders((prev) => [...prev, ...sorted.filter((f) => !prev.some((p) => p.id === f.id))]);
+    return sorted;
   };
 
   const renameFolder = async (folderId, newName) => {
@@ -198,6 +155,7 @@ export function useFolders(user, { onSeeded } = {}) {
     error,
     fetchFolders,
     createFolder,
+    createFolders,
     renameFolder,
     deleteFolder,
   };

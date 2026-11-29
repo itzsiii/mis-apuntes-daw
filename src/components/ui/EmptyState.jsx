@@ -1,18 +1,19 @@
 import { BookOpen, FolderPlus, FilePlus } from 'lucide-react';
+import { useLanguage } from '../../hooks/useLanguage';
 
 export default function EmptyState({ hasFolders, onCreateNote, onCreateFolder }) {
+  const { t } = useLanguage();
+
   return (
     <div className="flex h-full flex-col items-center justify-center px-6 py-16 text-center">
       <div className="mb-4 flex h-14 w-14 items-center justify-center rounded-2xl bg-neutral-100 text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400">
         <BookOpen className="h-7 w-7" />
       </div>
       <h2 className="text-lg font-semibold text-neutral-900 dark:text-neutral-100">
-        {hasFolders ? 'Selecciona o crea un apunte' : 'Tu espacio de estudio está listo'}
+        {hasFolders ? t('empty.titleWithFolders') : t('empty.titleNoFolders')}
       </h2>
       <p className="mt-1.5 max-w-sm text-sm text-neutral-500 dark:text-neutral-400">
-        {hasFolders
-          ? 'Elige una nota en la barra lateral o crea un nuevo apunte para empezar a escribir en Markdown.'
-          : 'Crea tu primera carpeta para organizar los módulos de 1º de DAW.'}
+        {hasFolders ? t('empty.descWithFolders') : t('empty.descNoFolders')}
       </p>
       <div className="mt-6 flex flex-wrap justify-center gap-2.5">
         {hasFolders && onCreateNote && (
@@ -22,7 +23,7 @@ export default function EmptyState({ hasFolders, onCreateNote, onCreateFolder })
             className="inline-flex items-center gap-2 rounded-lg bg-neutral-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-200"
           >
             <FilePlus className="h-4 w-4" />
-            Nuevo apunte
+            {t('empty.newNote')}
           </button>
         )}
         {onCreateFolder && (
@@ -32,7 +33,7 @@ export default function EmptyState({ hasFolders, onCreateNote, onCreateFolder })
             className="inline-flex items-center gap-2 rounded-lg border border-neutral-200 bg-white px-4 py-2 text-sm font-medium text-neutral-700 transition-colors hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
           >
             <FolderPlus className="h-4 w-4" />
-            Nueva carpeta
+            {t('empty.newFolder')}
           </button>
         )}
       </div>

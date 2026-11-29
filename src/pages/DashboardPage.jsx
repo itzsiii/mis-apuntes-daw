@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, X } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
+import { useLanguage } from '../hooks/useLanguage';
 import { useFolders } from '../hooks/useFolders';
 import { useNotes } from '../hooks/useNotes';
 import { useAutoSave } from '../hooks/useAutoSave';
@@ -9,17 +10,34 @@ import EditorView from '../components/editor/EditorView';
 import EmptyState from '../components/ui/EmptyState';
 import ConfirmModal from '../components/ui/ConfirmModal';
 import FlashcardModal from '../components/flashcards/FlashcardModal';
+import AddFlashcardModal from '../components/flashcards/AddFlashcardModal';
+import ExamSimulatorModal from '../components/exam/ExamSimulatorModal';
+import AddExamQuestionModal from '../components/exam/AddExamQuestionModal';
+import OnboardingModal from '../components/onboarding/OnboardingModal';
+import ScanNotesModal from '../components/scan/ScanNotesModal';
 import {
   appendCardToCsvContent,
   extractCsvBlocks,
   parseFlashcardsFromContent,
   parseFlashcardsFromCsv,
 } from '../utils/parseFlashcards';
+import { appendExamQuestionToContent, mergeExamStats } from '../utils/parseExam';
+import {
+  getExamQuestionsForNote,
+  getExamQuestionsForNotes,
+} from '../utils/generateAutoExam';
+import { getDawTemplate } from '../utils/seedData';
 
 export default function DashboardPage() {
   const { user, signOut } = useAuth();
+  const { t, lang } = useLanguage();
 
   const [activeNoteId, setActiveNoteId] = useState(null);
+  const activeNoteIdRef = useRef(activeNoteId);
+  useEffect(() => {
+    activeNoteIdRef.current = activeNoteId;
+  }, [activeNoteId]);
+
   const [expandedFolders, setExpandedFolders] = useState(() => new Set());
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
@@ -27,6 +45,10 @@ export default function DashboardPage() {
   const [creatingFolderRequest, setCreatingFolderRequest] = useState(false);
   const [confirmState, setConfirmState] = useState(null);
   const [flashcardSession, setFlashcardSession] = useState(null);
+  const [examSession, setExamSession] = useState(null);
+  const [scanModalState, setScanModalState] = useState(null);
+  const [quickAddCardOpen, setQuickAddCardOpen] = useState(false);
+  const [quickAddQuestionOpen, setQuickAddQuestionOpen] = useState(false);
   const [actionError, setActionError] = useState('');
 
   const {
@@ -37,32 +59,21 @@ export default function DashboardPage() {
     renameNote,
     deleteNote,
     removeNotesByFolder,
-    addOrUpdateLocalNote,
+    patchLocalNote,
     updateFlashcardStats,
+    updateExamStats,
     updateNoteContentNow,
-  } = useNotes(user);
-
-  const handleSeeded = useCallback(
-    (createdFolders, welcomeNote) => {
-      if (welcomeNote) {
-        addOrUpdateLocalNote(welcomeNote);
-        setActiveNoteId(welcomeNote.id);
-      }
-      if (createdFolders?.length > 0) {
-        setExpandedFolders(new Set([createdFolders[0].id]));
-      }
-    },
-    [addOrUpdateLocalNote]
-  );
+  } = useNotes(user, activeNoteIdRef);
 
   const {
     folders,
     loading: loadingFolders,
     error: foldersError,
     createFolder,
+    createFolders,
     renameFolder,
     deleteFolder,
-  } = useFolders(user, { onSeeded: handleSeeded });
+  } = useFolders(user);
 
   const activeNote = useMemo(
     () => notes.find((n) => n.id === activeNoteId) || null,
@@ -98,18 +109,28 @@ export default function DashboardPage() {
   // Actualizar título de la pestaña del navegador
   useEffect(() => {
     if (activeNote) {
-      document.title = `${activeNote.title || 'Sin título'} · Mis Apuntes DAW`;
+      document.title = `${activeNote.title || t('common.untitled')} · ${t('app.name')}`;
     } else {
-      document.title = 'Mis Apuntes DAW';
+      document.title = t('app.name');
     }
     return () => {
-      document.title = 'Mis Apuntes DAW';
+      document.title = t('app.name');
     };
-  }, [activeNote]);
+  }, [activeNote, t]);
+
+  const handleAutoSaved = useCallback(
+    (saved) => {
+      if (saved?.id) {
+        patchLocalNote(saved.id, { updated_at: saved.updated_at });
+      }
+    },
+    [patchLocalNote]
+  );
 
   const { saveStatus, scheduleSave, flushPending } = useAutoSave({
     note: activeNote,
-    onSaved: addOrUpdateLocalNote,
+    onSaved: handleAutoSaved,
+    defaultTitle: t('common.untitled'),
     delay: 1000,
   });
 
@@ -136,15 +157,16 @@ export default function DashboardPage() {
     });
   }, []);
 
-  const handleCreateFolder = async (name) => {
+  const handleCreateFolder = async (name, icon = '📁') => {
     setActionError('');
     try {
-      const created = await createFolder(name);
+      const created = await createFolder(name, icon);
       if (created) {
         setExpandedFolders((prev) => new Set(prev).add(created.id));
       }
+      return created;
     } catch (err) {
-      setActionError(err.message || 'No se pudo crear la carpeta.');
+      setActionError(err.message || t('errors.createFolder'));
       throw err;
     }
   };
@@ -154,7 +176,7 @@ export default function DashboardPage() {
     try {
       await renameFolder(folderId, newName);
     } catch (err) {
-      setActionError(err.message || 'No se pudo renombrar la carpeta.');
+      setActionError(err.message || t('errors.renameFolder'));
       throw err;
     }
   };
@@ -163,9 +185,8 @@ export default function DashboardPage() {
     setConfirmState({
       type: 'folder',
       item: folder,
-      title: `Eliminar "${folder.name}"`,
-      message:
-        'Se eliminará esta carpeta y todos los apuntes que contiene de forma permanente.',
+      title: t('confirm.deleteFolderTitle', { name: folder.name }),
+      message: t('confirm.deleteFolderMessage'),
     });
   };
 
@@ -176,7 +197,7 @@ export default function DashboardPage() {
       if (!targetFolderId) return;
 
       flushPending();
-      const created = await createNote(targetFolderId, 'Nuevo apunte');
+      const created = await createNote(targetFolderId, t('note.newDefault'));
       if (created) {
         setExpandedFolders((prev) => new Set(prev).add(targetFolderId));
         setActiveNoteId(created.id);
@@ -185,16 +206,16 @@ export default function DashboardPage() {
         }
       }
     } catch (err) {
-      setActionError(err.message || 'No se pudo crear el apunte.');
+      setActionError(err.message || t('errors.createNote'));
     }
   };
 
   const handleRenameNote = async (noteId, newTitle) => {
     setActionError('');
     try {
-      await renameNote(noteId, newTitle);
+      await renameNote(noteId, newTitle, t('common.untitled'));
     } catch (err) {
-      setActionError(err.message || 'No se pudo renombrar el apunte.');
+      setActionError(err.message || t('errors.renameNote'));
       throw err;
     }
   };
@@ -203,8 +224,10 @@ export default function DashboardPage() {
     setConfirmState({
       type: 'note',
       item: note,
-      title: `Eliminar "${note.title || 'Sin título'}"`,
-      message: 'Esta acción eliminará el apunte de forma permanente.',
+      title: t('confirm.deleteNoteTitle', {
+        name: note.title || t('common.untitled'),
+      }),
+      message: t('confirm.deleteNoteMessage'),
     });
   };
 
@@ -230,7 +253,7 @@ export default function DashboardPage() {
         }
       }
     } catch (err) {
-      setActionError(err.message || 'No se pudo completar la eliminación.');
+      setActionError(err.message || t('errors.delete'));
     }
   };
 
@@ -238,24 +261,33 @@ export default function DashboardPage() {
     (nextTitle) => {
       const current = activeNoteRef.current;
       if (!current) return;
-      const updated = { ...current, title: nextTitle };
-      activeNoteRef.current = updated;
-      addOrUpdateLocalNote(updated);
-      scheduleSave(current.id, nextTitle, current.content ?? '');
+      activeNoteRef.current = { ...current, title: nextTitle };
+      patchLocalNote(current.id, { title: nextTitle });
+      scheduleSave(current.id, { title: nextTitle });
     },
-    [addOrUpdateLocalNote, scheduleSave]
+    [patchLocalNote, scheduleSave]
   );
 
   const handleChangeContent = useCallback(
     (nextContent) => {
       const current = activeNoteRef.current;
       if (!current) return;
-      const updated = { ...current, content: nextContent };
-      activeNoteRef.current = updated;
-      addOrUpdateLocalNote(updated);
-      scheduleSave(current.id, current.title ?? '', nextContent);
+      activeNoteRef.current = { ...current, content: nextContent };
+      patchLocalNote(current.id, { content: nextContent });
+      scheduleSave(current.id, { content: nextContent });
     },
-    [addOrUpdateLocalNote, scheduleSave]
+    [patchLocalNote, scheduleSave]
+  );
+
+  const handleChangeDate = useCallback(
+    (nextDate) => {
+      const current = activeNoteRef.current;
+      if (!current) return;
+      activeNoteRef.current = { ...current, note_date: nextDate };
+      patchLocalNote(current.id, { note_date: nextDate });
+      scheduleSave(current.id, { note_date: nextDate });
+    },
+    [patchLocalNote, scheduleSave]
   );
 
   const handleSignOut = async () => {
@@ -263,6 +295,38 @@ export default function DashboardPage() {
     await signOut();
   };
 
+  // --- Onboarding ---
+  const showOnboarding =
+    !loadingFolders && !foldersError && folders.length === 0;
+
+  const handleOnboardingDaw = async () => {
+    const template = getDawTemplate(lang);
+    const createdFolders = await createFolders(template.folders);
+    if (createdFolders.length > 0) {
+      const firstFolder = createdFolders[0];
+      const welcome = await createNote(firstFolder.id, template.welcome.title, {
+        content: template.welcome.content,
+      });
+      setExpandedFolders(new Set([firstFolder.id]));
+      if (welcome) setActiveNoteId(welcome.id);
+    }
+  };
+
+  const handleOnboardingCustom = async (items) => {
+    const created = await createFolders(items);
+    if (created.length > 0) {
+      setExpandedFolders(new Set([created[0].id]));
+    }
+  };
+
+  const handleOnboardingBlank = async () => {
+    const created = await createFolder(t('onboarding.blankFolderName'), '📁');
+    if (created) {
+      setExpandedFolders(new Set([created.id]));
+    }
+  };
+
+  // --- Flashcards ---
   const statsByNoteId = useMemo(() => {
     const map = {};
     for (const n of notes) {
@@ -286,35 +350,42 @@ export default function DashboardPage() {
       sessionKey: `note-${current.id}-${Date.now()}`,
       mode: 'note',
       noteId: current.id,
-      title: `Flashcards · ${current.title || 'Sin título'}`,
+      title: t('flashcards.noteTitle', {
+        title: current.title || t('common.untitled'),
+      }),
       initialCards: parseFlashcardsFromContent(current.content || '', current),
       targetBlockRef: null,
     });
-  }, []);
+  }, [t]);
 
-  const handleStudyCsvBlock = useCallback((csvText) => {
-    const current = activeNoteRef.current;
-    if (!current) return;
-    const blocks = extractCsvBlocks(current.content || '');
-    const normalized = (csvText || '').replace(/\r\n/g, '\n').trim();
-    const matchedIdx = blocks.findIndex(
-      (b) => b.body.replace(/\r\n/g, '\n').trim() === normalized
-    );
-    const blockCards = parseFlashcardsFromCsv(csvText).map((c) => ({
-      ...c,
-      noteId: current.id,
-      noteTitle: current.title || 'Sin título',
-    }));
+  const handleStudyCsvBlock = useCallback(
+    (csvText) => {
+      const current = activeNoteRef.current;
+      if (!current) return;
+      const blocks = extractCsvBlocks(current.content || '');
+      const normalized = (csvText || '').replace(/\r\n/g, '\n').trim();
+      const matchedIdx = blocks.findIndex(
+        (b) => b.body.replace(/\r\n/g, '\n').trim() === normalized
+      );
+      const blockCards = parseFlashcardsFromCsv(csvText).map((c) => ({
+        ...c,
+        noteId: current.id,
+        noteTitle: current.title || t('common.untitled'),
+      }));
 
-    setFlashcardSession({
-      sessionKey: `csv-${current.id}-${Date.now()}`,
-      mode: 'csv',
-      noteId: current.id,
-      title: `Mazo CSV · ${current.title || 'Sin título'}`,
-      initialCards: blockCards,
-      targetBlockRef: matchedIdx >= 0 ? matchedIdx : csvText,
-    });
-  }, []);
+      setFlashcardSession({
+        sessionKey: `csv-${current.id}-${Date.now()}`,
+        mode: 'csv',
+        noteId: current.id,
+        title: t('flashcards.deckTitle', {
+          title: current.title || t('common.untitled'),
+        }),
+        initialCards: blockCards,
+        targetBlockRef: matchedIdx >= 0 ? matchedIdx : csvText,
+      });
+    },
+    [t]
+  );
 
   const handleStudyFolderFlashcards = useCallback(
     (folder) => {
@@ -323,16 +394,17 @@ export default function DashboardPage() {
       const allCards = folderNotes.flatMap((n) =>
         parseFlashcardsFromContent(n.content || '', n)
       );
+      const folderLabel = `${folder.icon ? `${folder.icon} ` : ''}${folder.name}`;
       setFlashcardSession({
         sessionKey: `folder-${folder.id}-${Date.now()}`,
         mode: 'folder',
         folderId: folder.id,
-        title: `${folder.icon ? `${folder.icon} ` : ''}${folder.name} · Flashcards`,
+        title: t('flashcards.folderTitle', { name: folderLabel }),
         initialCards: allCards,
         targetBlockRef: null,
       });
     },
-    [notes]
+    [notes, t]
   );
 
   const handleMarkFlashcard = useCallback(
@@ -340,10 +412,10 @@ export default function DashboardPage() {
       try {
         await updateFlashcardStats(noteId, { [cardId]: status });
       } catch (err) {
-        setActionError(err.message || 'No se pudo guardar el progreso de la tarjeta.');
+        setActionError(err.message || t('errors.flashcardSave'));
       }
     },
-    [updateFlashcardStats]
+    [updateFlashcardStats, t]
   );
 
   const handleResetFlashcards = useCallback(
@@ -368,14 +440,14 @@ export default function DashboardPage() {
           )
         );
       } catch (err) {
-        setActionError(err.message || 'No se pudo reiniciar el progreso.');
+        setActionError(err.message || t('errors.flashcardReset'));
       }
     },
-    [updateFlashcardStats]
+    [updateFlashcardStats, t]
   );
 
   const handleAddFlashcard = useCallback(
-    async (targetNoteId, front, back, targetBlockRef) => {
+    async (targetNoteId, front, back, targetBlockRef, headerLine) => {
       const targetNote = notes.find((n) => n.id === targetNoteId);
       if (!targetNote) return null;
 
@@ -383,7 +455,8 @@ export default function DashboardPage() {
         targetNote.content || '',
         front,
         back,
-        targetBlockRef
+        targetBlockRef,
+        headerLine
       );
 
       if (targetNote.id === activeNoteRef.current?.id) {
@@ -401,34 +474,148 @@ export default function DashboardPage() {
     [notes, handleChangeContent, updateNoteContentNow]
   );
 
-  const displayedError = actionError || foldersError || notesError;
+  // --- Simulador de Examen ---
+  const handleOpenNoteExam = useCallback(() => {
+    const current = activeNoteRef.current;
+    if (!current) return;
+    const { questions } = getExamQuestionsForNote(current, lang);
+    setExamSession({
+      sessionKey: `exam-note-${current.id}-${Date.now()}`,
+      mode: 'note',
+      noteId: current.id,
+      title: t('exam.noteTitle', { title: current.title || t('common.untitled') }),
+      questions,
+    });
+  }, [t, lang]);
+
+  const handleStartFolderExam = useCallback(
+    (folder) => {
+      if (!folder) return;
+      const folderNotes = notes.filter((n) => n.folder_id === folder.id);
+      const allQuestions = getExamQuestionsForNotes(folderNotes, lang);
+      const folderLabel = `${folder.icon ? `${folder.icon} ` : ''}${folder.name}`;
+      setExamSession({
+        sessionKey: `exam-folder-${folder.id}-${Date.now()}`,
+        mode: 'folder',
+        folderId: folder.id,
+        title: t('exam.folderTitle', { name: folderLabel }),
+        questions: allQuestions,
+      });
+    },
+    [notes, t, lang]
+  );
+
+  const handleQuickAddCard = useCallback(
+    async (front, back) => {
+      const current = activeNoteRef.current;
+      if (!current) return;
+      const updatedContent = appendCardToCsvContent(
+        current.content || '',
+        front,
+        back,
+        null,
+        t('flashcards.csvHeader')
+      );
+      handleChangeContent(updatedContent);
+    },
+    [handleChangeContent, t]
+  );
+
+  const handleQuickAddExamQuestion = useCallback(
+    async (questionData) => {
+      const current = activeNoteRef.current;
+      if (!current) return;
+      const updatedContent = appendExamQuestionToContent(
+        current.content || '',
+        questionData,
+        lang
+      );
+      handleChangeContent(updatedContent);
+    },
+    [handleChangeContent, lang]
+  );
+
+  const handleCompleteExamAttempt = useCallback(
+    async (correct, total) => {
+      if (!examSession || examSession.mode !== 'note' || !examSession.noteId) return;
+      try {
+        await updateExamStats(examSession.noteId, (prev) =>
+          mergeExamStats(prev, correct, total)
+        );
+      } catch (err) {
+        setActionError(err.message || t('errors.examSave'));
+      }
+    },
+    [examSession, updateExamStats, t]
+  );
+
+  // --- Escáner IA ---
+  const handleOpenScanModal = useCallback((defaultFolderId) => {
+    setScanModalState({
+      key: `scan-${Date.now()}`,
+      defaultFolderId: defaultFolderId || null,
+    });
+  }, []);
+
+  const handleSaveScannedNote = useCallback(
+    async ({ folderId, title, content, noteDate }) => {
+      flushPending();
+      const created = await createNote(folderId, title, { content, noteDate });
+      if (created) {
+        setExpandedFolders((prev) => new Set(prev).add(folderId));
+        setActiveNoteId(created.id);
+        if (window.innerWidth < 1024) {
+          setSidebarOpen(false);
+        }
+      }
+    },
+    [createNote, flushPending]
+  );
+
+  const displayedError =
+    actionError ||
+    (foldersError ? foldersError.message || t('errors.loadFolders') : '') ||
+    (notesError ? notesError.message || t('errors.loadNotes') : '');
+
+  const examBestStats =
+    examSession?.mode === 'note'
+      ? notes.find((n) => n.id === examSession.noteId)?.exam_stats || null
+      : null;
 
   return (
     <>
       <AppLayout
-        userEmail={user?.email}
-        userId={user?.id}
-        onSignOut={handleSignOut}
-        folders={folders}
-        notes={notes}
-        loadingData={loadingFolders || loadingNotes}
-        expandedFolders={expandedFolders}
-        activeNote={activeNote}
-        activeFolderName={activeFolder?.name}
-        saveStatus={saveStatus}
-        onToggleExpand={handleToggleExpand}
-        onSelectNote={handleSelectNote}
-        onCreateFolder={handleCreateFolder}
-        onRenameFolder={handleRenameFolder}
-        onDeleteFolder={handleRequestDeleteFolder}
-        onCreateNote={handleCreateNote}
-        onRenameNote={handleRenameNote}
-        onDeleteNote={handleRequestDeleteNote}
-        onStudyFolderFlashcards={handleStudyFolderFlashcards}
-        creatingFolderRequest={creatingFolderRequest}
-        onClearCreateFolderRequest={() => setCreatingFolderRequest(false)}
-        sidebarOpenExternal={sidebarOpen}
+        sidebarOpen={sidebarOpen}
         onSidebarOpenChange={setSidebarOpen}
+        sidebarProps={{
+          userEmail: user?.email,
+          onSignOut: handleSignOut,
+          folders,
+          notes,
+          loading: loadingFolders || loadingNotes,
+          expandedFolders,
+          activeNoteId: activeNote?.id,
+          onToggleExpand: handleToggleExpand,
+          onSelectNote: handleSelectNote,
+          onCreateFolder: handleCreateFolder,
+          onRenameFolder: handleRenameFolder,
+          onDeleteFolder: handleRequestDeleteFolder,
+          onCreateNote: handleCreateNote,
+          onRenameNote: handleRenameNote,
+          onDeleteNote: handleRequestDeleteNote,
+          onStudyFolderFlashcards: handleStudyFolderFlashcards,
+          onStartFolderExam: handleStartFolderExam,
+          onScanNotes: handleOpenScanModal,
+          creatingFolderRequest,
+          onClearCreateFolderRequest: () => setCreatingFolderRequest(false),
+        }}
+        topbarProps={{
+          activeNote,
+          activeFolderName: activeFolder?.name,
+          saveStatus,
+          userId: user?.id,
+          folders,
+        }}
       >
         <div className="relative flex h-full flex-col">
           {displayedError && (
@@ -440,6 +627,7 @@ export default function DashboardPage() {
               <button
                 type="button"
                 onClick={() => setActionError('')}
+                aria-label={t('common.close')}
                 className="rounded p-0.5 hover:bg-red-100 dark:hover:bg-red-900/50"
               >
                 <X className="h-3.5 w-3.5" />
@@ -453,8 +641,12 @@ export default function DashboardPage() {
                 note={activeNote}
                 onChangeTitle={handleChangeTitle}
                 onChangeContent={handleChangeContent}
+                onChangeDate={handleChangeDate}
                 onOpenFlashcards={handleOpenNoteFlashcards}
+                onOpenExam={handleOpenNoteExam}
                 onStudyCsvBlock={handleStudyCsvBlock}
+                onQuickAddCard={() => setQuickAddCardOpen(true)}
+                onQuickAddQuestion={() => setQuickAddQuestionOpen(true)}
               />
             ) : (
               <EmptyState
@@ -471,6 +663,13 @@ export default function DashboardPage() {
           </div>
         </div>
       </AppLayout>
+
+      <OnboardingModal
+        isOpen={showOnboarding}
+        onSelectDawTemplate={handleOnboardingDaw}
+        onSelectCustomSubjects={handleOnboardingCustom}
+        onSelectBlank={handleOnboardingBlank}
+      />
 
       <ConfirmModal
         isOpen={Boolean(confirmState)}
@@ -493,6 +692,44 @@ export default function DashboardPage() {
           onMarkCard={handleMarkFlashcard}
           onResetProgress={handleResetFlashcards}
           onAddCard={handleAddFlashcard}
+        />
+      )}
+
+      {examSession && (
+        <ExamSimulatorModal
+          key={examSession.sessionKey}
+          isOpen
+          onClose={() => setExamSession(null)}
+          title={examSession.title}
+          questions={examSession.questions}
+          bestStats={examBestStats}
+          onCompleteAttempt={handleCompleteExamAttempt}
+          onOpenAddQuestion={
+            examSession.mode === 'note' ? () => setQuickAddQuestionOpen(true) : null
+          }
+        />
+      )}
+
+      <AddFlashcardModal
+        isOpen={quickAddCardOpen}
+        onClose={() => setQuickAddCardOpen(false)}
+        onAdd={handleQuickAddCard}
+      />
+
+      <AddExamQuestionModal
+        isOpen={quickAddQuestionOpen}
+        onClose={() => setQuickAddQuestionOpen(false)}
+        onAdd={handleQuickAddExamQuestion}
+      />
+
+      {scanModalState && (
+        <ScanNotesModal
+          key={scanModalState.key}
+          isOpen
+          onClose={() => setScanModalState(null)}
+          folders={folders}
+          defaultFolderId={scanModalState.defaultFolderId || activeFolder?.id}
+          onSaveScannedNote={handleSaveScannedNote}
         />
       )}
     </>

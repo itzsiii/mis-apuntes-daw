@@ -1,4 +1,17 @@
+import { useCallback, useState } from 'react';
 import FolderItem from './FolderItem';
+import { useLanguage } from '../../hooks/useLanguage';
+
+const SORT_STORAGE_KEY = 'daw-notes-folder-sort';
+
+function loadSortPrefs() {
+  try {
+    const raw = localStorage.getItem(SORT_STORAGE_KEY);
+    return raw ? JSON.parse(raw) : {};
+  } catch {
+    return {};
+  }
+}
 
 export default function FolderList({
   folders,
@@ -13,11 +26,28 @@ export default function FolderList({
   onRenameNote,
   onDeleteNote,
   onStudyFolderFlashcards,
+  onStartFolderExam,
+  onScanNotes,
 }) {
+  const { t } = useLanguage();
+  const [sortPrefs, setSortPrefs] = useState(loadSortPrefs);
+
+  const handleChangeSort = useCallback((folderId, mode) => {
+    setSortPrefs((prev) => {
+      const next = { ...prev, [folderId]: mode };
+      try {
+        localStorage.setItem(SORT_STORAGE_KEY, JSON.stringify(next));
+      } catch {
+        // Ignorar errores de almacenamiento
+      }
+      return next;
+    });
+  }, []);
+
   if (folders.length === 0) {
     return (
       <div className="px-3 py-6 text-center text-xs text-neutral-400 dark:text-neutral-500">
-        No tienes carpetas aún. Crea una arriba para comenzar.
+        {t('folder.none')}
       </div>
     );
   }
@@ -33,6 +63,8 @@ export default function FolderList({
             notes={folderNotes}
             isExpanded={expandedFolders.has(folder.id)}
             activeNoteId={activeNoteId}
+            sortMode={sortPrefs[folder.id] || 'manual'}
+            onChangeSort={handleChangeSort}
             onToggleExpand={onToggleExpand}
             onSelectNote={onSelectNote}
             onCreateNote={onCreateNote}
@@ -41,6 +73,8 @@ export default function FolderList({
             onRenameNote={onRenameNote}
             onDeleteNote={onDeleteNote}
             onStudyFolderFlashcards={onStudyFolderFlashcards}
+            onStartFolderExam={onStartFolderExam}
+            onScanNotes={onScanNotes}
           />
         );
       })}

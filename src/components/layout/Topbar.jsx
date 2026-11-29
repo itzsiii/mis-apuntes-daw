@@ -2,6 +2,8 @@ import { Menu, PanelLeft } from 'lucide-react';
 import SaveIndicator from '../ui/SaveIndicator';
 import SearchBar from '../ui/SearchBar';
 import ThemeToggle from '../ui/ThemeToggle';
+import LanguageToggle from '../ui/LanguageToggle';
+import { useLanguage } from '../../hooks/useLanguage';
 
 export default function Topbar({
   sidebarOpen,
@@ -13,6 +15,9 @@ export default function Topbar({
   folders,
   onSelectSearchResult,
 }) {
+  const { t } = useLanguage();
+  const toggleLabel = sidebarOpen ? t('sidebar.hide') : t('sidebar.show');
+
   return (
     <header className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-neutral-200 bg-white px-3 sm:px-4 dark:border-neutral-800 dark:bg-[#191919]">
       {/* Izquierda: botón sidebar + breadcrumb */}
@@ -20,8 +25,8 @@ export default function Topbar({
         <button
           type="button"
           onClick={onToggleSidebar}
-          title={sidebarOpen ? 'Ocultar barra lateral' : 'Mostrar barra lateral'}
-          aria-label={sidebarOpen ? 'Ocultar barra lateral' : 'Mostrar barra lateral'}
+          title={toggleLabel}
+          aria-label={toggleLabel}
           className="rounded-lg p-2 text-neutral-500 transition-colors hover:bg-neutral-100 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
         >
           <Menu className="h-4 w-4 lg:hidden" />
@@ -29,7 +34,7 @@ export default function Topbar({
         </button>
 
         {activeNote && (
-          <div className="hidden min-w-0 items-center gap-1.5 text-xs text-neutral-500 md:flex dark:text-neutral-400">
+          <div className="hidden min-w-0 items-center gap-1.5 text-xs text-neutral-500 xl:flex dark:text-neutral-400">
             {activeFolderName && (
               <>
                 <span className="max-w-[140px] truncate">{activeFolderName}</span>
@@ -37,14 +42,14 @@ export default function Topbar({
               </>
             )}
             <span className="max-w-[200px] truncate font-medium text-neutral-800 dark:text-neutral-200">
-              {activeNote.title || 'Sin título'}
+              {activeNote.title || t('common.untitled')}
             </span>
           </div>
         )}
       </div>
 
-      {/* Centro/Derecha: buscador, indicador guardado, tema */}
-      <div className="flex flex-1 items-center justify-end gap-2 sm:gap-3">
+      {/* Derecha: buscador, indicador guardado, idioma y tema */}
+      <div className="flex flex-1 items-center justify-end gap-1.5 sm:gap-3">
         <SearchBar
           userId={userId}
           folders={folders}
@@ -57,6 +62,7 @@ export default function Topbar({
           </div>
         )}
 
+        <LanguageToggle className="shrink-0" />
         <ThemeToggle className="shrink-0" />
       </div>
     </header>

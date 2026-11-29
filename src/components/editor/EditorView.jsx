@@ -1,21 +1,34 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { BookOpen, Columns2, Download, Pencil } from 'lucide-react';
+import { Calendar, Columns2, Download, Zap } from 'lucide-react';
 import MarkdownEditor from './MarkdownEditor';
 import MarkdownPreview from './MarkdownPreview';
 import { downloadMarkdownFile } from '../../utils/download';
 import { parseFlashcardsFromContent } from '../../utils/parseFlashcards';
+import { getExamQuestionsForNote } from '../../utils/generateAutoExam';
+import {
+  appendExtractedFlashcards,
+  cleanOcrText,
+  extractDefinitions,
+} from '../../utils/autoStructure';
+import { useLanguage } from '../../hooks/useLanguage';
+import { toDateInputValue } from '../../utils/dates';
 
 export default function EditorView({
   note,
   onChangeTitle,
   onChangeContent,
+  onChangeDate,
   onOpenFlashcards,
+  onOpenExam,
   onStudyCsvBlock,
+  onQuickAddCard,
+  onQuickAddQuestion,
 }) {
-  // En pantallas grandes empieza en vista dividida; en móvil en modo solo lectura para estudiar cómodo
-  const [viewMode, setViewMode] = useState(() =>
-    typeof window !== 'undefined' && window.innerWidth < 1024 ? 'preview' : 'split'
-  );
+  const { t, lang, formatDate } = useLanguage();
+
+  // Modo lectura por defecto en todos los dispositivos
+  const [viewMode, setViewMode] = useState('preview');
+  const [convertToast, setConvertToast] = useState('');
 
   useEffect(() => {
     const media = window.matchMedia('(max-width: 1023px)');
@@ -31,11 +44,11 @@ export default function EditorView({
   const previewScrollRef = useRef(null);
   const titleInputRef = useRef(null);
 
-  // Al cambiar de nota, subir scroll al inicio de la vista previa
   useEffect(() => {
     if (previewScrollRef.current) {
       previewScrollRef.current.scrollTop = 0;
     }
+    setConvertToast('');
   }, [note?.id]);
 
   const handleEditorScroll = (e) => {
@@ -51,12 +64,7 @@ export default function EditorView({
   };
 
   const formattedDate = note?.updated_at
-    ? new Date(note.updated_at).toLocaleString('es-ES', {
-        day: '2-digit',
-        month: 'short',
-        hour: '2-digit',
-        minute: '2-digit',
-      })
+    ? formatDate(note.updated_at, 'datetime')
     : null;
 
   const isReadOnly = viewMode === 'preview';
@@ -71,49 +79,86 @@ export default function EditorView({
     return noteCards.filter((card) => stats[card.id] !== 'mastered').length;
   }, [noteCards, note]);
 
+  const examInfo = useMemo(
+    () => getExamQuestionsForNote(note, lang),
+    [note, lang]
+  );
+  const examQuestions = examInfo.questions;
+
+  const noteDateValue =
+    note?.note_date ||
+    (note?.created_at ? String(note.created_at).slice(0, 10) : toDateInputValue());
+
+  const formattedNoteDate = formatDate(noteDateValue, 'long');
+  const examStats = note?.exam_stats;
+
+  // Detecta si hay definiciones convertibles que aún no están como tarjetas
+  const convertibleCount = useMemo(() => {
+    if (!note?.content) return 0;
+    const defs = extractDefinitions(cleanOcrText(note.content));
+    if (defs.length === 0) return 0;
+    const existingFronts = new Set(noteCards.map((c) => c.front.toLowerCase()));
+    return defs.filter((d) => !existingFronts.has(d.front.toLowerCase())).length;
+  }, [note?.content, noteCards]);
+
+  const handleConvertDefinitions = () => {
+    if (!note?.content) return;
+    const { updatedContent, addedCount } = appendExtractedFlashcards(
+      note.content,
+      lang
+    );
+    if (addedCount > 0) {
+      onChangeContent(updatedContent);
+      setConvertToast(t('editor.convertedCardsToast', { count: addedCount }));
+      setTimeout(() => setConvertToast(''), 3000);
+    }
+  };
+
   return (
     <div className="flex h-full flex-col overflow-hidden bg-white dark:bg-[#191919]">
-      {/* Barra de herramientas del editor */}
+      {/* Barra de herramientas simplificada */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-neutral-200/80 px-4 py-2 sm:px-6 dark:border-neutral-800">
-        {/* Modos de visualización */}
-        <div className="inline-flex items-center rounded-lg bg-neutral-100 p-0.5 text-xs dark:bg-neutral-800/80">
-          <button
-            type="button"
-            onClick={() => setViewMode('edit')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors ${
-              viewMode === 'edit'
-                ? 'bg-white text-neutral-900 shadow-xs dark:bg-neutral-700 dark:text-neutral-100'
-                : 'text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-200'
-            }`}
-          >
-            <Pencil className="h-3.5 w-3.5" />
-            <span>Editar</span>
-          </button>
+        <div className="flex items-center gap-1.5">
+          <div className="inline-flex items-center rounded-lg bg-neutral-100 p-0.5 text-xs dark:bg-neutral-800/80">
+            <button
+              type="button"
+              onClick={() => setViewMode('preview')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 font-medium transition-colors ${
+                viewMode === 'preview'
+                  ? 'bg-white text-neutral-900 shadow-xs dark:bg-neutral-700 dark:text-neutral-100'
+                  : 'text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-200'
+              }`}
+            >
+              <span>{t('editor.modePreview')}</span>
+            </button>
 
+            <button
+              type="button"
+              onClick={() => setViewMode('edit')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1 font-medium transition-colors ${
+                viewMode === 'edit'
+                  ? 'bg-white text-neutral-900 shadow-xs dark:bg-neutral-700 dark:text-neutral-100'
+                  : 'text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-200'
+              }`}
+            >
+              <span>{t('editor.modeEdit')}</span>
+            </button>
+          </div>
+
+          {/* Icono secundario discreto solo en escritorio para vista doble */}
           <button
             type="button"
-            onClick={() => setViewMode('split')}
-            className={`hidden items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors lg:inline-flex ${
+            onClick={() => setViewMode((prev) => (prev === 'split' ? 'preview' : 'split'))}
+            title={t('editor.modeSplit')}
+            aria-label={t('editor.modeSplit')}
+            aria-pressed={viewMode === 'split'}
+            className={`hidden rounded-lg p-1.5 transition-colors lg:inline-flex ${
               viewMode === 'split'
-                ? 'bg-white text-neutral-900 shadow-xs dark:bg-neutral-700 dark:text-neutral-100'
-                : 'text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-200'
+                ? 'bg-neutral-200 text-neutral-900 dark:bg-neutral-700 dark:text-neutral-100'
+                : 'text-neutral-400 hover:bg-neutral-100 hover:text-neutral-700 dark:hover:bg-neutral-800 dark:hover:text-neutral-200'
             }`}
           >
             <Columns2 className="h-3.5 w-3.5" />
-            <span>Dividida</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setViewMode('preview')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 font-medium transition-colors ${
-              viewMode === 'preview'
-                ? 'bg-white text-neutral-900 shadow-xs dark:bg-neutral-700 dark:text-neutral-100'
-                : 'text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-neutral-200'
-            }`}
-          >
-            <BookOpen className="h-3.5 w-3.5" />
-            <span>Solo lectura</span>
           </button>
         </div>
 
@@ -121,8 +166,25 @@ export default function EditorView({
         <div className="flex flex-wrap items-center gap-2">
           {formattedDate && (
             <span className="hidden text-[11px] text-neutral-400 sm:inline dark:text-neutral-500">
-              Editado {formattedDate}
+              {t('editor.editedAt', { date: formattedDate })}
             </span>
+          )}
+
+          {convertToast && (
+            <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400">
+              {convertToast}
+            </span>
+          )}
+
+          {convertibleCount > 0 && (
+            <button
+              type="button"
+              onClick={handleConvertDefinitions}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50/80 px-2.5 py-1 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-100 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-300 dark:hover:bg-amber-950/70"
+            >
+              <Zap className="h-3.5 w-3.5" />
+              <span>{t('editor.convertDefsBtn')}</span>
+            </button>
           )}
 
           {noteCards.length > 0 && onOpenFlashcards && (
@@ -131,17 +193,36 @@ export default function EditorView({
               onClick={onOpenFlashcards}
               title={
                 pendingCardsCount === 0
-                  ? 'Todas las tarjetas dominadas — clic para repasar'
-                  : `${pendingCardsCount} tarjetas por dominar`
+                  ? t('editor.flashcardsTitleDone')
+                  : t('editor.flashcardsTitlePending', { count: pendingCardsCount })
               }
               className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1 text-xs font-medium text-emerald-800 transition-colors hover:bg-emerald-100 dark:border-emerald-800/60 dark:bg-emerald-950/40 dark:text-emerald-300 dark:hover:bg-emerald-950/70"
             >
-              <span>🎴 Flashcards ({noteCards.length})</span>
+              <span>{t('editor.flashcardsBtn', { count: noteCards.length })}</span>
               {pendingCardsCount < noteCards.length && (
                 <span className="rounded bg-emerald-600/15 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 dark:bg-emerald-400/15 dark:text-emerald-300">
                   {pendingCardsCount === 0
                     ? '✓'
-                    : `${pendingCardsCount} pend.`}
+                    : t('editor.flashcardsPending', { count: pendingCardsCount })}
+                </span>
+              )}
+            </button>
+          )}
+
+          {examQuestions.length > 0 && onOpenExam && (
+            <button
+              type="button"
+              onClick={onOpenExam}
+              title={t('editor.examTitle', { count: examQuestions.length })}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50/70 px-2.5 py-1 text-xs font-medium text-blue-800 transition-colors hover:bg-blue-100 dark:border-blue-800/60 dark:bg-blue-950/40 dark:text-blue-300 dark:hover:bg-blue-950/70"
+            >
+              <span>{t('editor.examBtn', { count: examQuestions.length })}</span>
+              {examStats?.bestScore !== undefined && examStats?.total > 0 && (
+                <span className="rounded bg-blue-600/15 px-1.5 py-0.5 text-[10px] font-semibold text-blue-700 dark:bg-blue-400/15 dark:text-blue-300">
+                  {t('editor.examBest', {
+                    best: examStats.bestScore,
+                    total: examStats.total,
+                  })}
                 </span>
               )}
             </button>
@@ -150,21 +231,25 @@ export default function EditorView({
           <button
             type="button"
             onClick={() => downloadMarkdownFile(note.title, note.content)}
-            title="Descargar apunte como archivo .md"
+            title={t('editor.downloadTitle')}
             className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 bg-white px-2.5 py-1 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-50 dark:border-neutral-700 dark:bg-neutral-800 dark:text-neutral-200 dark:hover:bg-neutral-700"
           >
             <Download className="h-3.5 w-3.5" />
-            <span>Descargar .md</span>
+            <span className="hidden sm:inline">{t('editor.download')}</span>
           </button>
         </div>
       </div>
 
-      {/* Título editable estilo Notion */}
+      {/* Título editable y fecha del apunte */}
       <div className="shrink-0 border-b border-neutral-100 px-4 pt-5 pb-3 sm:px-8 dark:border-neutral-800/70">
-        <div className={isReadOnly ? 'mx-auto max-w-3xl' : ''}>
+        <div
+          className={`flex flex-wrap items-center justify-between gap-3 ${
+            isReadOnly ? 'mx-auto max-w-3xl' : ''
+          }`}
+        >
           {isReadOnly ? (
-            <h1 className="text-2xl font-bold tracking-tight text-neutral-900 sm:text-3xl dark:text-neutral-50">
-              {note.title || 'Sin título'}
+            <h1 className="min-w-0 flex-1 text-2xl font-bold tracking-tight text-neutral-900 sm:text-3xl dark:text-neutral-50">
+              {note.title || t('common.untitled')}
             </h1>
           ) : (
             <input
@@ -174,15 +259,33 @@ export default function EditorView({
               type="text"
               value={note.title ?? ''}
               onChange={(e) => onChangeTitle(e.target.value)}
-              placeholder="Título del apunte..."
-              aria-label="Título del apunte"
-              className="w-full border-0 bg-transparent text-2xl font-bold tracking-tight text-neutral-900 placeholder-neutral-300 focus:outline-none sm:text-3xl dark:text-neutral-50 dark:placeholder-neutral-700"
+              placeholder={t('editor.titlePlaceholder')}
+              aria-label={t('editor.titleLabel')}
+              className="min-w-[200px] flex-1 border-0 bg-transparent text-2xl font-bold tracking-tight text-neutral-900 placeholder-neutral-300 focus:outline-none sm:text-3xl dark:text-neutral-50 dark:placeholder-neutral-700"
             />
           )}
+
+          <div className="flex shrink-0 items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400">
+            <Calendar className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+            {isReadOnly ? (
+              <span>{formattedNoteDate}</span>
+            ) : (
+              <input
+                id="note-date-input"
+                name="noteDate"
+                type="date"
+                value={noteDateValue}
+                onChange={(e) => onChangeDate?.(e.target.value)}
+                aria-label={t('editor.dateLabel')}
+                title={t('editor.dateLabel')}
+                className="rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1 text-xs text-neutral-700 transition-colors focus:border-neutral-400 focus:bg-white focus:outline-none dark:border-neutral-700 dark:bg-neutral-800/70 dark:text-neutral-200 dark:focus:border-neutral-500"
+              />
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Área principal: Split / Editar / Solo lectura */}
+      {/* Área principal: Leer / Editar / Vista doble */}
       <div className="min-h-0 flex-1 overflow-hidden">
         {viewMode === 'edit' && (
           <div className="h-full overflow-y-auto px-4 py-5 sm:px-8">
@@ -201,7 +304,14 @@ export default function EditorView({
             <div className="mx-auto max-w-3xl pb-16">
               <MarkdownPreview
                 content={note.content ?? ''}
+                interactiveGames
+                flashcardStats={note.flashcard_stats}
+                examStats={note.exam_stats}
+                onOpenFlashcards={onOpenFlashcards}
+                onOpenExam={onOpenExam}
                 onStudyCsvBlock={onStudyCsvBlock}
+                onQuickAddCard={onQuickAddCard}
+                onQuickAddQuestion={onQuickAddQuestion}
               />
             </div>
           </div>
@@ -209,7 +319,6 @@ export default function EditorView({
 
         {viewMode === 'split' && (
           <div className="grid h-full grid-cols-1 grid-rows-2 divide-y divide-neutral-200 lg:grid-cols-2 lg:grid-rows-1 lg:divide-x lg:divide-y-0 dark:divide-neutral-800">
-            {/* Panel izquierdo: Editor */}
             <div className="min-h-0 overflow-hidden bg-[#fbfbfa] px-4 py-4 sm:px-6 dark:bg-[#161616]">
               <MarkdownEditor
                 value={note.content ?? ''}
@@ -218,7 +327,6 @@ export default function EditorView({
               />
             </div>
 
-            {/* Panel derecho: Vista previa */}
             <div
               ref={previewScrollRef}
               className="min-h-0 overflow-y-auto px-5 py-5 sm:px-8"
@@ -226,7 +334,14 @@ export default function EditorView({
               <div className="pb-16">
                 <MarkdownPreview
                   content={note.content ?? ''}
+                  interactiveGames
+                  flashcardStats={note.flashcard_stats}
+                  examStats={note.exam_stats}
+                  onOpenFlashcards={onOpenFlashcards}
+                  onOpenExam={onOpenExam}
                   onStudyCsvBlock={onStudyCsvBlock}
+                  onQuickAddCard={onQuickAddCard}
+                  onQuickAddQuestion={onQuickAddQuestion}
                 />
               </div>
             </div>

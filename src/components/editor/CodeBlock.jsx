@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { Check, Copy, Layers } from 'lucide-react';
+import { useLanguage } from '../../hooks/useLanguage';
 
 function extractText(node) {
   if (typeof node === 'string' || typeof node === 'number') {
@@ -39,13 +40,13 @@ export default function CodeBlock({
   onStudyCsv,
   ...props
 }) {
+  const { t } = useLanguage();
   const [copied, setCopied] = useState(false);
 
   const rawCode = extractText(children);
   const langMatch = /language-([\w-]+)/.exec(className || '');
   const isBlock = Boolean(langMatch) || rawCode.includes('\n');
 
-  // Código inline dentro de un párrafo o tabla: se renderiza como <code> normal sin botón de copiar
   if (!isBlock) {
     return (
       <code className={className} {...props}>
@@ -54,8 +55,10 @@ export default function CodeBlock({
     );
   }
 
-  const rawLang = langMatch ? langMatch[1].toLowerCase() : 'texto';
-  const displayLang = LANGUAGE_LABELS[rawLang] || rawLang;
+  const rawLang = langMatch ? langMatch[1].toLowerCase() : '';
+  const displayLang = rawLang
+    ? LANGUAGE_LABELS[rawLang] || rawLang
+    : t('code.plainText');
   const codeToCopy = rawCode.replace(/\n$/, '');
 
   const handleCopy = async () => {
@@ -64,7 +67,6 @@ export default function CodeBlock({
       setCopied(true);
       setTimeout(() => setCopied(false), 1800);
     } catch {
-      // Fallback para navegadores sin clipboard API disponible
       const textarea = document.createElement('textarea');
       textarea.value = codeToCopy;
       textarea.style.position = 'fixed';
@@ -86,33 +88,35 @@ export default function CodeBlock({
         </span>
 
         <div className="flex items-center gap-1.5">
-          {displayLang === 'csv' && onStudyCsv && (
+          {rawLang === 'csv' && onStudyCsv && (
             <button
               type="button"
               onClick={() => onStudyCsv(codeToCopy)}
-              aria-label="Estudiar mazo de flashcards"
+              aria-label={t('code.studyAria')}
               className="inline-flex items-center gap-1 rounded-md bg-neutral-900 px-2 py-0.5 text-[11px] font-medium text-white transition-colors hover:bg-neutral-700 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-300"
             >
               <Layers className="h-3 w-3" />
-              <span>Estudiar mazo</span>
+              <span>{t('code.study')}</span>
             </button>
           )}
 
           <button
             type="button"
             onClick={handleCopy}
-            aria-label="Copiar código"
+            aria-label={t('code.copyAria')}
             className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-medium text-neutral-600 transition-colors hover:bg-neutral-200/80 hover:text-neutral-900 dark:text-neutral-300 dark:hover:bg-neutral-700 dark:hover:text-white"
           >
             {copied ? (
               <>
                 <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
-                <span className="text-emerald-600 dark:text-emerald-400">Copiado</span>
+                <span className="text-emerald-600 dark:text-emerald-400">
+                  {t('code.copied')}
+                </span>
               </>
             ) : (
               <>
                 <Copy className="h-3 w-3" />
-                <span>Copiar</span>
+                <span>{t('code.copy')}</span>
               </>
             )}
           </button>

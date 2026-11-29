@@ -1,20 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
+import { toDateInputValue } from '../utils/dates';
 
-export function useNotes(user) {
+export function useNotes(user, activeNoteIdRef = null) {
   const userId = user?.id;
   const [notes, setNotes] = useState([]);
   const [loading, setLoading] = useState(Boolean(userId));
   const [error, setError] = useState(null);
   const notesRef = useRef([]);
 
-  useEffect(() => {
-    notesRef.current = notes;
-  }, [notes]);
+  const commit = useCallback((updater) => {
+    setNotes((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      notesRef.current = next;
+      return next;
+    });
+  }, []);
 
   const fetchNotes = useCallback(async () => {
     if (!userId) {
-      setNotes([]);
+      commit([]);
       setLoading(false);
       return;
     }
@@ -30,14 +35,14 @@ export function useNotes(user) {
         .order('created_at', { ascending: true });
 
       if (fetchError) throw fetchError;
-      setNotes(data || []);
+      commit(data || []);
     } catch (err) {
       console.error('Error al cargar notas:', err);
-      setError(err.message || 'Error al cargar los apuntes.');
+      setError(err);
     } finally {
       setLoading(false);
     }
-  }, [userId]);
+  }, [userId, commit]);
 
   useEffect(() => {
     void Promise.resolve().then(fetchNotes);
@@ -59,15 +64,27 @@ export function useNotes(user) {
         },
         (payload) => {
           if (payload.eventType === 'INSERT') {
-            setNotes((prev) =>
+            commit((prev) =>
               prev.some((n) => n.id === payload.new.id) ? prev : [...prev, payload.new]
             );
           } else if (payload.eventType === 'UPDATE') {
-            setNotes((prev) =>
-              prev.map((n) => (n.id === payload.new.id ? payload.new : n))
+            // En la nota que se está editando solo sincronizamos las estadísticas,
+            // para no pisar lo que el usuario está escribiendo. El resto se sincroniza entero.
+            const isActive = activeNoteIdRef?.current === payload.new.id;
+            commit((prev) =>
+              prev.map((n) => {
+                if (n.id !== payload.new.id) return n;
+                return isActive
+                  ? {
+                      ...n,
+                      flashcard_stats: payload.new.flashcard_stats,
+                      exam_stats: payload.new.exam_stats,
+                    }
+                  : { ...n, ...payload.new };
+              })
             );
           } else if (payload.eventType === 'DELETE') {
-            setNotes((prev) => prev.filter((n) => n.id !== payload.old.id));
+            commit((prev) => prev.filter((n) => n.id !== payload.old.id));
           }
         }
       )
@@ -76,9 +93,12 @@ export function useNotes(user) {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [userId]);
+  }, [userId, commit, activeNoteIdRef]);
 
-  const createNote = async (folderId, title = 'Sin título') => {
+  /**
+   * Crea un apunte. `options`: { content, noteDate }. La fecha por defecto es hoy.
+   */
+  const createNote = async (folderId, title, options = {}) => {
     if (!folderId || !userId) return null;
 
     const { data, error: insertError } = await supabase
@@ -86,20 +106,21 @@ export function useNotes(user) {
       .insert({
         user_id: userId,
         folder_id: folderId,
-        title: title.trim() || 'Sin título',
-        content: '',
+        title: (title || '').trim() || 'Untitled',
+        content: options.content ?? '',
+        note_date: options.noteDate || toDateInputValue(),
       })
       .select()
       .single();
 
     if (insertError) throw insertError;
 
-    setNotes((prev) => (prev.some((n) => n.id === data.id) ? prev : [...prev, data]));
+    commit((prev) => (prev.some((n) => n.id === data.id) ? prev : [...prev, data]));
     return data;
   };
 
-  const renameNote = async (noteId, newTitle) => {
-    const cleanTitle = newTitle.trim() || 'Sin título';
+  const renameNote = async (noteId, newTitle, fallbackTitle = 'Untitled') => {
+    const cleanTitle = newTitle.trim() || fallbackTitle;
 
     const { data, error: updateError } = await supabase
       .from('notes')
@@ -113,7 +134,7 @@ export function useNotes(user) {
 
     if (updateError) throw updateError;
 
-    setNotes((prev) => prev.map((n) => (n.id === noteId ? data : n)));
+    commit((prev) => prev.map((n) => (n.id === noteId ? { ...n, ...data } : n)));
     return data;
   };
 
@@ -125,79 +146,98 @@ export function useNotes(user) {
 
     if (deleteError) throw deleteError;
 
-    setNotes((prev) => prev.filter((n) => n.id !== noteId));
+    commit((prev) => prev.filter((n) => n.id !== noteId));
   };
 
-  const removeNotesByFolder = useCallback((folderId) => {
-    setNotes((prev) => prev.filter((n) => n.folder_id !== folderId));
-  }, []);
+  const removeNotesByFolder = useCallback(
+    (folderId) => {
+      commit((prev) => prev.filter((n) => n.folder_id !== folderId));
+    },
+    [commit]
+  );
 
-  const addOrUpdateLocalNote = useCallback((note) => {
-    if (!note) return;
-    setNotes((prev) => {
-      const exists = prev.some((n) => n.id === note.id);
-      const next = exists
-        ? prev.map((n) => (n.id === note.id ? note : n))
-        : [...prev, note];
-      notesRef.current = next;
-      return next;
-    });
-  }, []);
+  const addOrUpdateLocalNote = useCallback(
+    (note) => {
+      if (!note) return;
+      commit((prev) => {
+        const exists = prev.some((n) => n.id === note.id);
+        return exists ? prev.map((n) => (n.id === note.id ? note : n)) : [...prev, note];
+      });
+    },
+    [commit]
+  );
 
-  const updateFlashcardStats = useCallback(async (noteId, updater) => {
-    if (!noteId) return null;
+  /**
+   * Fusiona campos en la copia local de un apunte (sin tocar Supabase).
+   */
+  const patchLocalNote = useCallback(
+    (noteId, patch) => {
+      commit((prev) => prev.map((n) => (n.id === noteId ? { ...n, ...patch } : n)));
+    },
+    [commit]
+  );
 
-    const currentNote = notesRef.current.find((n) => n.id === noteId);
-    const currentStats = currentNote?.flashcard_stats || {};
-    const nextStats =
-      typeof updater === 'function' ? updater(currentStats) : { ...currentStats, ...updater };
+  /**
+   * Actualiza una columna JSONB (flashcard_stats / exam_stats) con actualización optimista.
+   */
+  const updateJsonColumn = useCallback(
+    async (noteId, column, updater) => {
+      if (!noteId) return null;
 
-    // Actualización optimista inmediata para ráfagas rápidas con atajos de teclado
-    setNotes((prev) => {
-      const next = prev.map((n) =>
-        n.id === noteId ? { ...n, flashcard_stats: nextStats } : n
+      const currentNote = notesRef.current.find((n) => n.id === noteId);
+      const currentValue = currentNote?.[column] || {};
+      const nextValue =
+        typeof updater === 'function' ? updater(currentValue) : { ...currentValue, ...updater };
+
+      commit((prev) => prev.map((n) => (n.id === noteId ? { ...n, [column]: nextValue } : n)));
+
+      const { data, error: updateError } = await supabase
+        .from('notes')
+        .update({ [column]: nextValue })
+        .eq('id', noteId)
+        .select()
+        .single();
+
+      if (updateError) {
+        console.error(`Error al guardar ${column}:`, updateError);
+        throw updateError;
+      }
+      return data;
+    },
+    [commit]
+  );
+
+  const updateFlashcardStats = useCallback(
+    (noteId, updater) => updateJsonColumn(noteId, 'flashcard_stats', updater),
+    [updateJsonColumn]
+  );
+
+  const updateExamStats = useCallback(
+    (noteId, updater) => updateJsonColumn(noteId, 'exam_stats', updater),
+    [updateJsonColumn]
+  );
+
+  const updateNoteContentNow = useCallback(
+    async (noteId, content) => {
+      if (!noteId) return null;
+
+      const nowIso = new Date().toISOString();
+      commit((prev) =>
+        prev.map((n) => (n.id === noteId ? { ...n, content, updated_at: nowIso } : n))
       );
-      notesRef.current = next;
-      return next;
-    });
 
-    const { data, error: updateError } = await supabase
-      .from('notes')
-      .update({ flashcard_stats: nextStats })
-      .eq('id', noteId)
-      .select()
-      .single();
+      const { data, error: updateError } = await supabase
+        .from('notes')
+        .update({ content, updated_at: nowIso })
+        .eq('id', noteId)
+        .select()
+        .single();
 
-    if (updateError) {
-      console.error('Error al guardar progreso de flashcards:', updateError);
-      throw updateError;
-    }
-
-    return data;
-  }, []);
-
-  const updateNoteContentNow = useCallback(async (noteId, content) => {
-    if (!noteId) return null;
-
-    const nowIso = new Date().toISOString();
-    setNotes((prev) => {
-      const next = prev.map((n) =>
-        n.id === noteId ? { ...n, content, updated_at: nowIso } : n
-      );
-      notesRef.current = next;
-      return next;
-    });
-
-    const { data, error: updateError } = await supabase
-      .from('notes')
-      .update({ content, updated_at: nowIso })
-      .eq('id', noteId)
-      .select()
-      .single();
-
-    if (updateError) throw updateError;
-    return data;
-  }, []);
+      if (updateError) throw updateError;
+      return data;
+    },
+    [commit]
+  );
 
   return {
     notes,
@@ -209,7 +249,9 @@ export function useNotes(user) {
     deleteNote,
     removeNotesByFolder,
     addOrUpdateLocalNote,
+    patchLocalNote,
     updateFlashcardStats,
+    updateExamStats,
     updateNoteContentNow,
   };
 }

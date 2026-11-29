@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { FileText, Pencil, Trash2 } from 'lucide-react';
+import { useLanguage } from '../../hooks/useLanguage';
 
 export default function NoteItem({
   note,
@@ -8,9 +9,13 @@ export default function NoteItem({
   onRename,
   onDelete,
 }) {
+  const { t, formatDate } = useLanguage();
   const [editing, setEditing] = useState(false);
   const [draftTitle, setDraftTitle] = useState(note.title);
   const inputRef = useRef(null);
+
+  const displayTitle = note.title || t('common.untitled');
+  const dateLabel = formatDate(note.note_date || note.created_at, 'short');
 
   useEffect(() => {
     if (editing) {
@@ -83,7 +88,14 @@ export default function NoteItem({
               : 'text-neutral-400 dark:text-neutral-500'
           }`}
         />
-        <span className="truncate">{note.title || 'Sin título'}</span>
+        <span className="min-w-0">
+          <span className="block truncate">{displayTitle}</span>
+          {dateLabel && (
+            <span className="block truncate text-[10px] font-normal text-neutral-400 dark:text-neutral-500">
+              {dateLabel}
+            </span>
+          )}
+        </span>
       </button>
 
       <div className="ml-1 flex shrink-0 items-center gap-0.5 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100">
@@ -93,8 +105,8 @@ export default function NoteItem({
             e.stopPropagation();
             startEditing();
           }}
-          title="Renombrar apunte"
-          aria-label="Renombrar apunte"
+          title={t('note.rename')}
+          aria-label={t('note.rename')}
           className="rounded p-1 text-neutral-400 hover:bg-neutral-300/60 hover:text-neutral-800 dark:hover:bg-neutral-700 dark:hover:text-neutral-200"
         >
           <Pencil className="h-3 w-3" />
@@ -105,8 +117,8 @@ export default function NoteItem({
             e.stopPropagation();
             onDelete(note);
           }}
-          title="Eliminar apunte"
-          aria-label="Eliminar apunte"
+          title={t('note.delete')}
+          aria-label={t('note.delete')}
           className="rounded p-1 text-neutral-400 hover:bg-red-100 hover:text-red-600 dark:hover:bg-red-950/60 dark:hover:text-red-400"
         >
           <Trash2 className="h-3 w-3" />

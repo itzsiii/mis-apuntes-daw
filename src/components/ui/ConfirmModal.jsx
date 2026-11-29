@@ -1,14 +1,19 @@
-import { AlertTriangle, X } from 'lucide-react';
+import { AlertTriangle, Sparkles, X } from 'lucide-react';
+import { useLanguage } from '../../hooks/useLanguage';
 
 export default function ConfirmModal({
   isOpen,
   title,
   message,
-  confirmLabel = 'Eliminar',
+  confirmLabel,
+  variant = 'danger',
   onConfirm,
   onCancel,
 }) {
+  const { t } = useLanguage();
   if (!isOpen) return null;
+
+  const isPrimary = variant === 'primary';
 
   return (
     <div
@@ -21,8 +26,18 @@ export default function ConfirmModal({
       >
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-red-50 text-red-600 dark:bg-red-950/50 dark:text-red-400">
-              <AlertTriangle className="h-4 w-4" />
+            <div
+              className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-lg ${
+                isPrimary
+                  ? 'bg-neutral-900 text-white dark:bg-neutral-100 dark:text-neutral-900'
+                  : 'bg-red-50 text-red-600 dark:bg-red-950/50 dark:text-red-400'
+              }`}
+            >
+              {isPrimary ? (
+                <Sparkles className="h-4 w-4" />
+              ) : (
+                <AlertTriangle className="h-4 w-4" />
+              )}
             </div>
             <h3 className="text-sm font-semibold text-neutral-900 dark:text-neutral-100">
               {title}
@@ -31,7 +46,7 @@ export default function ConfirmModal({
           <button
             type="button"
             onClick={onCancel}
-            aria-label="Cerrar"
+            aria-label={t('common.close')}
             className="rounded-md p-1 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-600 dark:hover:bg-neutral-800 dark:hover:text-neutral-300"
           >
             <X className="h-4 w-4" />
@@ -48,14 +63,18 @@ export default function ConfirmModal({
             onClick={onCancel}
             className="rounded-lg border border-neutral-200 px-3 py-1.5 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
           >
-            Cancelar
+            {t('common.cancel')}
           </button>
           <button
             type="button"
             onClick={onConfirm}
-            className="rounded-lg bg-red-600 px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-red-700"
+            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+              isPrimary
+                ? 'bg-neutral-900 text-white hover:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-200'
+                : 'bg-red-600 text-white hover:bg-red-700'
+            }`}
           >
-            {confirmLabel}
+            {confirmLabel || t('common.delete')}
           </button>
         </div>
       </div>

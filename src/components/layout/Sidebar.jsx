@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
+  Camera,
   ChevronsLeft,
   FolderPlus,
   Loader2,
@@ -9,6 +10,7 @@ import {
   X,
 } from 'lucide-react';
 import FolderList from '../folders/FolderList';
+import { useLanguage } from '../../hooks/useLanguage';
 
 export default function Sidebar({
   isOpen,
@@ -30,9 +32,12 @@ export default function Sidebar({
   onRenameNote,
   onDeleteNote,
   onStudyFolderFlashcards,
+  onStartFolderExam,
+  onScanNotes,
   creatingFolderRequest,
   onClearCreateFolderRequest,
 }) {
+  const { t } = useLanguage();
   const [addingFolder, setAddingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [submittingFolder, setSubmittingFolder] = useState(false);
@@ -75,35 +80,44 @@ export default function Sidebar({
             <BookOpen className="h-3.5 w-3.5" />
           </div>
           <span className="truncate text-sm font-semibold tracking-tight text-neutral-900 dark:text-neutral-100">
-            Apuntes 1º DAW
+            {t('app.name')}
           </span>
         </div>
 
         <button
           type="button"
           onClick={onClose}
-          title="Ocultar barra lateral"
-          aria-label="Ocultar barra lateral"
+          title={t('sidebar.hide')}
+          aria-label={t('sidebar.hide')}
           className="rounded-md p-1.5 text-neutral-400 transition-colors hover:bg-neutral-200/70 hover:text-neutral-700 dark:hover:bg-neutral-800 dark:hover:text-neutral-200"
         >
           {isMobile ? <X className="h-4 w-4" /> : <ChevronsLeft className="h-4 w-4" />}
         </button>
       </div>
 
-      {/* Acción rápida: nueva carpeta */}
+      {/* Acciones rápidas */}
       <div className="px-3 pt-3 pb-2">
+        <button
+          type="button"
+          onClick={() => onScanNotes?.(null)}
+          className="mb-3 flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-neutral-300 bg-white/60 px-3 py-2 text-xs font-medium text-neutral-700 transition-colors hover:border-neutral-400 hover:bg-white dark:border-neutral-700 dark:bg-neutral-900/40 dark:text-neutral-300 dark:hover:border-neutral-600 dark:hover:bg-neutral-900"
+        >
+          <Camera className="h-3.5 w-3.5" />
+          {t('sidebar.scan')}
+        </button>
+
         <div className="flex items-center justify-between px-1 pb-1.5">
           <span className="text-[11px] font-semibold tracking-wider text-neutral-400 uppercase dark:text-neutral-500">
-            Módulos
+            {t('sidebar.modules')}
           </span>
           <button
             type="button"
             onClick={() => setAddingFolder((prev) => !prev)}
-            title="Nueva carpeta"
+            title={t('sidebar.newFolderTitle')}
             className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-neutral-600 transition-colors hover:bg-neutral-200/70 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-neutral-800 dark:hover:text-neutral-100"
           >
             <FolderPlus className="h-3.5 w-3.5" />
-            <span>Nueva</span>
+            <span>{t('sidebar.newFolder')}</span>
           </button>
         </div>
 
@@ -122,14 +136,14 @@ export default function Sidebar({
                   setNewFolderName('');
                 }
               }}
-              placeholder="Nombre de carpeta..."
+              placeholder={t('sidebar.folderPlaceholder')}
               className="min-w-0 flex-1 rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-xs text-neutral-900 placeholder-neutral-400 focus:border-neutral-500 focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
             />
             <button
               type="submit"
               disabled={submittingFolder || !newFolderName.trim()}
               className="rounded-md bg-neutral-900 p-1.5 text-white transition-colors hover:bg-neutral-800 disabled:opacity-50 dark:bg-neutral-100 dark:text-neutral-900"
-              aria-label="Confirmar carpeta"
+              aria-label={t('sidebar.confirmFolder')}
             >
               {submittingFolder ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -146,7 +160,7 @@ export default function Sidebar({
         {loading ? (
           <div className="flex items-center justify-center gap-2 py-8 text-xs text-neutral-400">
             <Loader2 className="h-4 w-4 animate-spin" />
-            Cargando apuntes...
+            {t('sidebar.loading')}
           </div>
         ) : (
           <FolderList
@@ -165,6 +179,14 @@ export default function Sidebar({
               onStudyFolderFlashcards?.(folder);
               if (isMobile) onClose?.();
             }}
+            onStartFolderExam={(folder) => {
+              onStartFolderExam?.(folder);
+              if (isMobile) onClose?.();
+            }}
+            onScanNotes={(folderId) => {
+              onScanNotes?.(folderId);
+              if (isMobile) onClose?.();
+            }}
           />
         )}
       </nav>
@@ -177,18 +199,18 @@ export default function Sidebar({
               {userEmail}
             </p>
             <p className="text-[10px] text-neutral-500 dark:text-neutral-400">
-              Sesión privada
+              {t('sidebar.privateSession')}
             </p>
           </div>
           <button
             type="button"
             onClick={onSignOut}
-            title="Cerrar sesión"
-            aria-label="Cerrar sesión"
+            title={t('sidebar.signOutTitle')}
+            aria-label={t('sidebar.signOutTitle')}
             className="inline-flex shrink-0 items-center gap-1 rounded-md px-2 py-1 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-300/60 hover:text-red-600 dark:text-neutral-400 dark:hover:bg-neutral-700 dark:hover:text-red-400"
           >
             <LogOut className="h-3.5 w-3.5" />
-            <span>Salir</span>
+            <span>{t('sidebar.signOut')}</span>
           </button>
         </div>
       </div>

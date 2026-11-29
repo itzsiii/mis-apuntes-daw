@@ -2,38 +2,45 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 
 /**
- * Autoguardado con debounce (1000ms) para título y contenido de la nota activa.
- * Hace flush automático si el usuario cambia de nota antes de que expire el temporizador.
+ * Autoguardado con debounce (1000 ms) de los campos editables de la nota activa
+ * (title, content, note_date). Fusiona cambios consecutivos de la misma nota y hace
+ * flush si se cambia de nota o se desmonta el editor antes de que expire el temporizador.
  */
-export function useAutoSave({ note, onSaved, delay = 1000 }) {
+export function useAutoSave({ note, onSaved, defaultTitle = 'Untitled', delay = 1000 }) {
   const [saveStatus, setSaveStatus] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'error'
   const timerRef = useRef(null);
-  const pendingRef = useRef(null); // { noteId, title, content }
+  const pendingRef = useRef(null); // { noteId, fields: { title?, content?, note_date? } }
   const onSavedRef = useRef(onSaved);
+  const defaultTitleRef = useRef(defaultTitle);
+
   useEffect(() => {
     onSavedRef.current = onSaved;
-  }, [onSaved]);
+    defaultTitleRef.current = defaultTitle;
+  }, [onSaved, defaultTitle]);
 
   const performSave = useCallback(async (payload) => {
     if (!payload?.noteId) return;
 
     setSaveStatus('saving');
     try {
-      const normalizedTitle = (payload.title || '').trim() || 'Sin título';
+      const update = { ...payload.fields, updated_at: new Date().toISOString() };
+      if ('title' in update) {
+        update.title = (update.title || '').trim() || defaultTitleRef.current;
+      }
+      if ('note_date' in update && !update.note_date) {
+        update.note_date = null;
+      }
+
       const { data, error } = await supabase
         .from('notes')
-        .update({
-          title: normalizedTitle,
-          content: payload.content ?? '',
-          updated_at: new Date().toISOString(),
-        })
+        .update(update)
         .eq('id', payload.noteId)
-        .select()
+        .select('id, updated_at')
         .single();
 
       if (error) throw error;
 
-      // Solo marcamos como guardado y notificamos si no hay otra edición más reciente en cola para la misma nota
+      // Solo marcamos como guardado si no hay otra edición más reciente en cola para la misma nota
       if (!pendingRef.current || pendingRef.current.noteId !== payload.noteId) {
         setSaveStatus('saved');
         if (onSavedRef.current && data) {
@@ -58,7 +65,7 @@ export function useAutoSave({ note, onSaved, delay = 1000 }) {
     }
   }, [performSave]);
 
-  // Al cambiar de nota, vaciamos cambios pendientes de la nota anterior y reiniciamos el indicador
+  // Al cambiar de nota, vaciamos cambios pendientes de la anterior y reiniciamos el indicador
   const prevNoteIdRef = useRef(note?.id);
   useEffect(() => {
     if (prevNoteIdRef.current !== note?.id) {
@@ -68,7 +75,7 @@ export function useAutoSave({ note, onSaved, delay = 1000 }) {
     }
   }, [note?.id, flushPending]);
 
-  // Guardar si se cierra/recarga la pestaña o se desmonta el editor
+  // Guardar si se desmonta el editor con cambios pendientes
   useEffect(() => {
     return () => {
       if (timerRef.current) clearTimeout(timerRef.current);
@@ -80,11 +87,22 @@ export function useAutoSave({ note, onSaved, delay = 1000 }) {
     };
   }, [performSave]);
 
+  /**
+   * Programa el guardado de uno o varios campos: scheduleSave(noteId, { title } | { content } | { note_date }).
+   */
   const scheduleSave = useCallback(
-    (noteId, title, content) => {
-      if (!noteId) return;
+    (noteId, fields) => {
+      if (!noteId || !fields) return;
 
-      pendingRef.current = { noteId, title, content };
+      // Si había cambios pendientes de OTRA nota, se guardan ya
+      if (pendingRef.current && pendingRef.current.noteId !== noteId) {
+        flushPending();
+      }
+
+      pendingRef.current = {
+        noteId,
+        fields: { ...(pendingRef.current?.fields || {}), ...fields },
+      };
       setSaveStatus('saving');
 
       if (timerRef.current) {
@@ -100,7 +118,7 @@ export function useAutoSave({ note, onSaved, delay = 1000 }) {
         }
       }, delay);
     },
-    [delay, performSave]
+    [delay, performSave, flushPending]
   );
 
   return {

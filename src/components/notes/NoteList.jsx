@@ -1,4 +1,5 @@
 import NoteItem from './NoteItem';
+import { useLanguage } from '../../hooks/useLanguage';
 
 export default function NoteList({
   notes,
@@ -7,10 +8,12 @@ export default function NoteList({
   onRenameNote,
   onDeleteNote,
 }) {
+  const { t } = useLanguage();
+
   if (notes.length === 0) {
     return (
       <p className="py-1.5 pl-6 text-[11px] italic text-neutral-400 dark:text-neutral-500">
-        Sin apuntes todavía
+        {t('note.empty')}
       </p>
     );
   }

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { FileText, Folder, Loader2, Search, X } from 'lucide-react';
 import { useSearch } from '../../hooks/useSearch';
+import { useLanguage } from '../../hooks/useLanguage';
 
 function getSnippet(content, query) {
   if (!content) return '';
@@ -16,6 +17,7 @@ function getSnippet(content, query) {
 }
 
 export default function SearchBar({ userId, folders, onSelectNote }) {
+  const { t } = useLanguage();
   const [query, setQuery] = useState('');
   const [open, setOpen] = useState(false);
   const containerRef = useRef(null);
@@ -74,8 +76,8 @@ export default function SearchBar({ userId, folders, onSelectNote }) {
             setQuery(e.target.value);
             setOpen(true);
           }}
-          placeholder="Buscar apuntes... (Ctrl+K)"
-          aria-label="Buscar apuntes por título o contenido"
+          placeholder={t('search.placeholder')}
+          aria-label={t('search.aria')}
           className="w-full rounded-lg border border-neutral-200 bg-neutral-100/70 py-1.5 pr-7 pl-8 text-xs text-neutral-900 placeholder-neutral-400 transition-colors focus:border-neutral-400 focus:bg-white focus:outline-none dark:border-neutral-800 dark:bg-neutral-800/70 dark:text-neutral-100 dark:placeholder-neutral-500 dark:focus:border-neutral-600 dark:focus:bg-neutral-900"
         />
         {query && (
@@ -85,7 +87,7 @@ export default function SearchBar({ userId, folders, onSelectNote }) {
               setQuery('');
               inputRef.current?.focus();
             }}
-            aria-label="Limpiar búsqueda"
+            aria-label={t('search.clear')}
             className="absolute right-2 rounded p-0.5 text-neutral-400 hover:text-neutral-600 dark:hover:text-neutral-200"
           >
             <X className="h-3 w-3" />
@@ -99,16 +101,16 @@ export default function SearchBar({ userId, folders, onSelectNote }) {
           {searching ? (
             <div className="flex items-center justify-center gap-2 py-6 text-xs text-neutral-500 dark:text-neutral-400">
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              Buscando...
+              {t('search.searching')}
             </div>
           ) : results.length === 0 ? (
             <div className="py-6 text-center text-xs text-neutral-500 dark:text-neutral-400">
-              No se encontraron apuntes para "{query.trim()}"
+              {t('search.noResults', { query: query.trim() })}
             </div>
           ) : (
             <ul className="space-y-0.5">
               {results.map((item) => {
-                const folderName = folderMap.get(item.folder_id) || 'Carpeta';
+                const folderName = folderMap.get(item.folder_id) || t('search.folderFallback');
                 const snippet = getSnippet(item.content, query.trim());
                 return (
                   <li key={item.id}>
@@ -120,7 +122,7 @@ export default function SearchBar({ userId, folders, onSelectNote }) {
                       <div className="flex w-full items-center justify-between gap-2">
                         <span className="flex items-center gap-1.5 truncate text-xs font-medium text-neutral-900 dark:text-neutral-100">
                           <FileText className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
-                          <span className="truncate">{item.title || 'Sin título'}</span>
+                          <span className="truncate">{item.title || t('common.untitled')}</span>
                         </span>
                         <span className="inline-flex shrink-0 items-center gap-1 rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400">
                           <Folder className="h-2.5 w-2.5" />

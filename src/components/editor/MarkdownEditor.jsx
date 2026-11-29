@@ -1,7 +1,9 @@
 import { useRef } from 'react';
+import { useLanguage } from '../../hooks/useLanguage';
 
 export default function MarkdownEditor({ value, onChange, onScroll }) {
   const textareaRef = useRef(null);
+  const { t } = useLanguage();
 
   const handleKeyDown = (e) => {
     if (e.key === 'Tab') {
@@ -30,8 +32,8 @@ export default function MarkdownEditor({ value, onChange, onScroll }) {
       onChange={(e) => onChange(e.target.value)}
       onKeyDown={handleKeyDown}
       onScroll={onScroll}
-      placeholder="Escribe tus apuntes en Markdown... (# Título, listas, **negrita**, $LaTeX$, ```csharp ...)"
-      aria-label="Editor Markdown"
+      placeholder={t('editor.placeholder')}
+      aria-label="Markdown"
       className="h-full w-full resize-none bg-transparent font-mono text-[13.5px] leading-relaxed text-neutral-800 placeholder-neutral-400 focus:outline-none dark:text-neutral-200 dark:placeholder-neutral-600"
     />
   );

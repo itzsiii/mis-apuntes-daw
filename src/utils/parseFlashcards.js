@@ -1,14 +1,40 @@
-/**
- * Calcula un identificador determinista corto a partir del texto de la tarjeta
- * para que su progreso en `flashcard_stats` sea estable aunque cambien otras filas.
- */
-function hashCardText(text) {
-  let hash = 2166136261;
-  for (let i = 0; i < text.length; i += 1) {
-    hash ^= text.charCodeAt(i);
-    hash = Math.imul(hash, 16777619);
-  }
-  return (hash >>> 0).toString(36);
+import { hashText } from './hash.js';
+
+const KNOWN_HEADER_COL1 = new Set([
+  'concepto/sintaxis',
+  'concepto',
+  'termino',
+  'pregunta',
+  'concept/syntax',
+  'concept',
+  'term',
+  'front',
+  'anverso',
+  'comando',
+  'command',
+  'id',
+]);
+
+function normalizeHeaderCell(value) {
+  return String(value ?? '')
+    .trim()
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '');
+}
+
+export function isFlashcardHeaderRow(row) {
+  if (!Array.isArray(row) || row.length === 0) return false;
+  const first = normalizeHeaderCell(row[0]);
+  if (KNOWN_HEADER_COL1.has(first)) return true;
+  return (
+    first.startsWith('concepto') ||
+    first.startsWith('termino') ||
+    first.startsWith('pregunta') ||
+    first.startsWith('concept') ||
+    first.startsWith('term') ||
+    first.startsWith('front')
+  );
 }
 
 /**
@@ -59,7 +85,6 @@ export function parseCsvMatrix(csvText) {
     }
   }
 
-  // Última fila si no termina en salto de línea
   currentRow.push(currentField);
   if (currentRow.some((cell) => cell.trim() !== '')) {
     rows.push(currentRow);
@@ -92,14 +117,13 @@ export function extractCsvBlocks(markdownContent) {
 }
 
 /**
- * Convierte un texto CSV en tarjetas { id, front, back }, ignorando la primera fila (cabecera).
+ * Convierte un texto CSV en tarjetas { id, front, back }, ignorando la cabecera si está presente.
  */
 export function parseFlashcardsFromCsv(csvText, seenIds = new Set()) {
   const rows = parseCsvMatrix(csvText);
-  if (rows.length <= 1) return [];
+  if (rows.length === 0) return [];
 
-  // Ignorar siempre la primera fila de cabecera (ej. "Concepto/Sintaxis,Qué hace")
-  const dataRows = rows.slice(1);
+  const dataRows = isFlashcardHeaderRow(rows[0]) ? rows.slice(1) : rows;
   const cards = [];
 
   for (const cols of dataRows) {
@@ -110,7 +134,7 @@ export function parseFlashcardsFromCsv(csvText, seenIds = new Set()) {
 
     if (!front && !back) continue;
 
-    const baseId = `fc_${hashCardText(`${front}\u0000${back}`)}`;
+    const baseId = `fc_${hashText(`${front}\u0000${back}`)}`;
     let uniqueId = baseId;
     let suffix = 1;
     while (seenIds.has(uniqueId)) {
@@ -147,7 +171,7 @@ export function parseFlashcardsFromContent(content, noteMeta = null) {
           ? {
               ...card,
               noteId: noteMeta.id,
-              noteTitle: noteMeta.title || 'Sin título',
+              noteTitle: noteMeta.title || '',
             }
           : card
       );
@@ -157,8 +181,53 @@ export function parseFlashcardsFromContent(content, noteMeta = null) {
   return allCards;
 }
 
+const FLASHCARD_HEADING_RE =
+  /^#{1,6}\s+.*(?:flashcards|tarjetas\s+de\s+estudio|exportaci[oó]n\s+para\s+flashcards)/i;
+
 /**
- * Escapa un campo individual para CSV (envuelve en comillas dobles si contiene comas, comillas o saltos).
+ * Elimina los bloques ```csv (y su encabezado de sección de flashcards inmediato si existe)
+ * para mostrarlos como tarjeta visual interactiva en modo lectura.
+ */
+export function stripFlashcardBlocks(content) {
+  if (!content) return content;
+  const lines = content.replace(/\r\n/g, '\n').split('\n');
+  const out = [];
+  let inCsvFence = false;
+  let fenceLen = 3;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+
+    if (inCsvFence) {
+      const closeMatch = /^\s{0,3}(`{3,})\s*$/.exec(line);
+      if (closeMatch && closeMatch[1].length >= fenceLen) {
+        inCsvFence = false;
+      }
+      continue;
+    }
+
+    const openMatch = /^\s{0,3}(`{3,})csv[ \t]*$/i.exec(line);
+    if (openMatch) {
+      inCsvFence = true;
+      fenceLen = openMatch[1].length;
+
+      // Si justo antes del bloque csv solo había líneas vacías y un encabezado de flashcards, quitarlo
+      let j = out.length - 1;
+      while (j >= 0 && out[j].trim() === '') j -= 1;
+      if (j >= 0 && FLASHCARD_HEADING_RE.test(out[j])) {
+        out.length = j;
+      }
+      continue;
+    }
+
+    out.push(line);
+  }
+
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+
+/**
+ * Escapa un campo individual para CSV.
  */
 export function escapeCsvField(value) {
   const str = String(value ?? '').trim();
@@ -170,14 +239,13 @@ export function escapeCsvField(value) {
 
 /**
  * Añade una nueva fila CSV al final del bloque ```csv correspondiente dentro del Markdown.
- * Si `targetCsvBody` se proporciona (ej. abierto desde CodeBlock), apunta a ese bloque; si no, al último bloque csv.
- * Si no existiera ningún bloque ```csv en el apunte, crea uno nuevo al final del documento.
  */
 export function appendCardToCsvContent(
   markdownContent,
   front,
   back,
-  targetCsvRef = null
+  targetCsvRef = null,
+  headerLine = 'Concepto,Explicación'
 ) {
   const safeContent = markdownContent ?? '';
   const newLine = `${escapeCsvField(front)},${escapeCsvField(back)}`;
@@ -185,7 +253,7 @@ export function appendCardToCsvContent(
 
   if (blocks.length === 0) {
     const separator = safeContent.trim().length > 0 ? '\n\n' : '';
-    return `${safeContent}${separator}\`\`\`csv\nConcepto/Sintaxis,Qué hace\n${newLine}\n\`\`\`\n`;
+    return `${safeContent}${separator}\`\`\`csv\n${headerLine}\n${newLine}\n\`\`\`\n`;
   }
 
   let targetBlock = blocks[blocks.length - 1];

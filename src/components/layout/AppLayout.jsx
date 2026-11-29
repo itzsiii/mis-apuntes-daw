@@ -2,104 +2,51 @@ import { useEffect, useState } from 'react';
 import Sidebar from './Sidebar';
 import Topbar from './Topbar';
 
+/**
+ * Layout principal. El estado de apertura de la barra lateral lo controla el padre
+ * (`sidebarOpen` / `onSidebarOpenChange`); aquí solo se detecta el modo móvil.
+ */
 export default function AppLayout({
-  userEmail,
-  userId,
-  onSignOut,
-  folders,
-  notes,
-  loadingData,
-  expandedFolders,
-  activeNote,
-  activeFolderName,
-  saveStatus,
-  onToggleExpand,
-  onSelectNote,
-  onCreateFolder,
-  onRenameFolder,
-  onDeleteFolder,
-  onCreateNote,
-  onRenameNote,
-  onDeleteNote,
-  onStudyFolderFlashcards,
-  creatingFolderRequest,
-  onClearCreateFolderRequest,
-  sidebarOpenExternal,
+  sidebarOpen,
   onSidebarOpenChange,
+  sidebarProps,
+  topbarProps,
   children,
 }) {
   const [isMobile, setIsMobile] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 1024 : false
   );
-  const [internalOpen, setInternalOpen] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
-  );
-
-  const sidebarOpen =
-    sidebarOpenExternal !== undefined ? sidebarOpenExternal : internalOpen;
-
-  const setSidebarOpen = (valueOrUpdater) => {
-    const next =
-      typeof valueOrUpdater === 'function'
-        ? valueOrUpdater(sidebarOpen)
-        : valueOrUpdater;
-    setInternalOpen(next);
-    onSidebarOpenChange?.(next);
-  };
 
   useEffect(() => {
     const media = window.matchMedia('(max-width: 1023px)');
     const handleChange = (e) => {
       setIsMobile(e.matches);
-      setSidebarOpen(!e.matches);
+      onSidebarOpenChange(!e.matches);
     };
     media.addEventListener('change', handleChange);
     return () => media.removeEventListener('change', handleChange);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [onSidebarOpenChange]);
 
   const handleSelectNote = (note) => {
-    onSelectNote(note);
-    if (isMobile) {
-      setSidebarOpen(false);
-    }
+    sidebarProps.onSelectNote(note);
+    if (isMobile) onSidebarOpenChange(false);
   };
 
   return (
     <div className="flex h-screen w-full overflow-hidden bg-white text-neutral-900 dark:bg-[#191919] dark:text-neutral-100">
       <Sidebar
+        {...sidebarProps}
         isOpen={sidebarOpen}
         isMobile={isMobile}
-        onClose={() => setSidebarOpen(false)}
-        userEmail={userEmail}
-        onSignOut={onSignOut}
-        folders={folders}
-        notes={notes}
-        loading={loadingData}
-        expandedFolders={expandedFolders}
-        activeNoteId={activeNote?.id}
-        onToggleExpand={onToggleExpand}
+        onClose={() => onSidebarOpenChange(false)}
         onSelectNote={handleSelectNote}
-        onCreateFolder={onCreateFolder}
-        onRenameFolder={onRenameFolder}
-        onDeleteFolder={onDeleteFolder}
-        onCreateNote={onCreateNote}
-        onRenameNote={onRenameNote}
-        onDeleteNote={onDeleteNote}
-        onStudyFolderFlashcards={onStudyFolderFlashcards}
-        creatingFolderRequest={creatingFolderRequest}
-        onClearCreateFolderRequest={onClearCreateFolderRequest}
       />
 
       <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
         <Topbar
+          {...topbarProps}
           sidebarOpen={sidebarOpen}
-          onToggleSidebar={() => setSidebarOpen((prev) => !prev)}
-          activeNote={activeNote}
-          activeFolderName={activeFolderName}
-          saveStatus={saveStatus}
-          userId={userId}
-          folders={folders}
+          onToggleSidebar={() => onSidebarOpenChange(!sidebarOpen)}
           onSelectSearchResult={handleSelectNote}
         />
         <main className="min-h-0 flex-1 overflow-hidden">{children}</main>

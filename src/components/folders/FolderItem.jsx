@@ -1,6 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Camera,
+  Check,
   ChevronRight,
+  ClipboardCheck,
   Folder,
   FolderOpen,
   Layers,
@@ -10,13 +13,16 @@ import {
   Trash2,
 } from 'lucide-react';
 import NoteList from '../notes/NoteList';
-import { parseFlashcardsFromContent } from '../../utils/parseFlashcards';
+import { getFolderStudyCounts, sortNotes } from '../../utils/studyCounts';
+import { useLanguage } from '../../hooks/useLanguage';
 
 export default function FolderItem({
   folder,
   notes,
   isExpanded,
   activeNoteId,
+  sortMode,
+  onChangeSort,
   onToggleExpand,
   onSelectNote,
   onCreateNote,
@@ -25,21 +31,19 @@ export default function FolderItem({
   onRenameNote,
   onDeleteNote,
   onStudyFolderFlashcards,
+  onStartFolderExam,
+  onScanNotes,
 }) {
+  const { t } = useLanguage();
   const [editing, setEditing] = useState(false);
   const [draftName, setDraftName] = useState(folder.name);
   const [menuOpen, setMenuOpen] = useState(false);
   const inputRef = useRef(null);
   const menuRef = useRef(null);
 
-  const folderCardCount = useMemo(
-    () =>
-      notes.reduce(
-        (acc, note) => acc + parseFlashcardsFromContent(note.content || '').length,
-        0
-      ),
-    [notes]
-  );
+  const sortedNotes = useMemo(() => sortNotes(notes, sortMode), [notes, sortMode]);
+
+  const counts = useMemo(() => getFolderStudyCounts(notes), [notes]);
 
   useEffect(() => {
     if (editing) {
@@ -76,6 +80,17 @@ export default function FolderItem({
     } catch {
       setDraftName(folder.name);
     }
+  };
+
+  const menuItemClass =
+    'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-neutral-700 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-45 dark:text-neutral-200 dark:hover:bg-neutral-800';
+  const countBadge =
+    'rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300';
+
+  const runAndClose = (e, fn) => {
+    e.stopPropagation();
+    setMenuOpen(false);
+    fn();
   };
 
   return (
@@ -134,8 +149,8 @@ export default function FolderItem({
                   e.stopPropagation();
                   onCreateNote(folder.id);
                 }}
-                title="Nuevo apunte en esta carpeta"
-                aria-label="Nuevo apunte en esta carpeta"
+                title={t('folder.newNote')}
+                aria-label={t('folder.newNote')}
                 className="rounded p-1 text-neutral-400 hover:bg-neutral-300/60 hover:text-neutral-800 dark:hover:bg-neutral-700 dark:hover:text-neutral-100"
               >
                 <Plus className="h-3.5 w-3.5" />
@@ -148,60 +163,95 @@ export default function FolderItem({
                     e.stopPropagation();
                     setMenuOpen((prev) => !prev);
                   }}
-                  title="Opciones de carpeta"
-                  aria-label="Opciones de carpeta"
+                  title={t('folder.options')}
+                  aria-label={t('folder.options')}
                   className="rounded p-1 text-neutral-400 hover:bg-neutral-300/60 hover:text-neutral-800 dark:hover:bg-neutral-700 dark:hover:text-neutral-100"
                 >
                   <MoreHorizontal className="h-3.5 w-3.5" />
                 </button>
 
                 {menuOpen && (
-                  <div className="absolute right-0 z-30 mt-1 w-56 rounded-lg border border-neutral-200 bg-white p-1 shadow-lg dark:border-neutral-700 dark:bg-[#252525]">
-                    {onStudyFolderFlashcards && (
-                      <button
-                        type="button"
-                        disabled={folderCardCount === 0}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setMenuOpen(false);
-                          onStudyFolderFlashcards(folder);
-                        }}
-                        className="flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-neutral-700 hover:bg-neutral-100 disabled:cursor-not-allowed disabled:opacity-45 dark:text-neutral-200 dark:hover:bg-neutral-800"
-                      >
-                        <span className="flex items-center gap-2">
-                          <Layers className="h-3 w-3 shrink-0" />
-                          <span>Repasar flashcards de la carpeta</span>
-                        </span>
-                        {folderCardCount > 0 && (
-                          <span className="rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] font-semibold text-neutral-600 dark:bg-neutral-800 dark:text-neutral-300">
-                            {folderCardCount}
-                          </span>
-                        )}
-                      </button>
-                    )}
+                  <div className="absolute right-0 z-30 mt-1 w-60 rounded-lg border border-neutral-200 bg-white p-1 shadow-lg dark:border-neutral-700 dark:bg-[#252525]">
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setMenuOpen(false);
-                        startEditing();
-                      }}
-                      className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-neutral-700 hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-neutral-800"
+                      disabled={counts.cards === 0}
+                      onClick={(e) => runAndClose(e, () => onStudyFolderFlashcards?.(folder))}
+                      className={menuItemClass}
                     >
-                      <Pencil className="h-3 w-3" />
-                      Renombrar
+                      <span className="flex items-center gap-2">
+                        <Layers className="h-3 w-3 shrink-0" />
+                        <span>{t('folder.studyFlashcards')}</span>
+                      </span>
+                      {counts.cards > 0 && <span className={countBadge}>{counts.cards}</span>}
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={counts.questions === 0}
+                      onClick={(e) => runAndClose(e, () => onStartFolderExam?.(folder))}
+                      className={menuItemClass}
+                    >
+                      <span className="flex items-center gap-2">
+                        <ClipboardCheck className="h-3 w-3 shrink-0" />
+                        <span>{t('folder.mockExam')}</span>
+                      </span>
+                      {counts.questions > 0 && (
+                        <span className={countBadge}>{counts.questions}</span>
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={(e) => runAndClose(e, () => onScanNotes?.(folder.id))}
+                      className={menuItemClass}
+                    >
+                      <span className="flex items-center gap-2">
+                        <Camera className="h-3 w-3 shrink-0" />
+                        <span>{t('folder.scan')}</span>
+                      </span>
+                    </button>
+
+                    <div className="my-1 border-t border-neutral-100 dark:border-neutral-800" />
+                    <p className="px-2.5 pt-1 pb-0.5 text-[10px] font-semibold tracking-wider text-neutral-400 uppercase dark:text-neutral-500">
+                      {t('folder.sortLabel')}
+                    </p>
+
+                    {[
+                      { id: 'date', label: t('folder.sortDate') },
+                      { id: 'manual', label: t('folder.sortManual') },
+                    ].map((option) => (
+                      <button
+                        key={option.id}
+                        type="button"
+                        onClick={(e) => runAndClose(e, () => onChangeSort?.(folder.id, option.id))}
+                        className={menuItemClass}
+                      >
+                        <span>{option.label}</span>
+                        {sortMode === option.id && (
+                          <Check className="h-3 w-3 text-emerald-600 dark:text-emerald-400" />
+                        )}
+                      </button>
+                    ))}
+
+                    <div className="my-1 border-t border-neutral-100 dark:border-neutral-800" />
+
+                    <button
+                      type="button"
+                      onClick={(e) => runAndClose(e, startEditing)}
+                      className={menuItemClass}
+                    >
+                      <span className="flex items-center gap-2">
+                        <Pencil className="h-3 w-3" />
+                        {t('folder.rename')}
+                      </span>
                     </button>
                     <button
                       type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        setMenuOpen(false);
-                        onDeleteFolder(folder);
-                      }}
+                      onClick={(e) => runAndClose(e, () => onDeleteFolder(folder))}
                       className="flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-xs text-red-600 hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/50"
                     >
                       <Trash2 className="h-3 w-3" />
-                      Eliminar
+                      {t('folder.delete')}
                     </button>
                   </div>
                 )}
@@ -213,7 +263,7 @@ export default function FolderItem({
 
       {isExpanded && (
         <NoteList
-          notes={notes}
+          notes={sortedNotes}
           activeNoteId={activeNoteId}
           onSelectNote={onSelectNote}
           onRenameNote={onRenameNote}
