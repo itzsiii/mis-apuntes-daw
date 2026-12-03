@@ -2,13 +2,17 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AlertCircle, Plus, X } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { useLanguage } from '../hooks/useLanguage';
+import { useToast } from '../hooks/useToast';
 import { useFolders } from '../hooks/useFolders';
 import { useNotes } from '../hooks/useNotes';
 import { useAutoSave } from '../hooks/useAutoSave';
 import AppLayout from '../components/layout/AppLayout';
 import EditorView from '../components/editor/EditorView';
+import NoteHistoryModal from '../components/editor/NoteHistoryModal';
 import TodayReviewView from '../components/dashboard/TodayReviewView';
 import ConfirmModal from '../components/ui/ConfirmModal';
+import MoveTargetModal from '../components/folders/MoveTargetModal';
+import TrashModal from '../components/trash/TrashModal';
 import FlashcardModal from '../components/flashcards/FlashcardModal';
 import AddFlashcardModal from '../components/flashcards/AddFlashcardModal';
 import ManageFlashcardsModal from '../components/flashcards/ManageFlashcardsModal';
@@ -31,20 +35,35 @@ import {
 import { getDawTemplate } from '../utils/seedData';
 import { toDateInputValue } from '../utils/dates';
 import {
-  loadFolderStrictPrefs,
-  saveFolderStrictPrefs,
-} from '../utils/studyCounts';
-import {
   buildTodayReviewSummary,
   computeNextCardStat,
   loadStudyDays,
   normalizeNoteStatsMap,
   recordStudyDay,
 } from '../utils/srs';
+import {
+  loadExpandedFolders,
+  loadFolderStrictPrefs,
+  saveExpandedFolders,
+  saveFolderStrictPrefs,
+} from '../utils/studyCounts';
+import {
+  getFolderPath,
+  getSubtreeFolderIds,
+  getTrashedAncestorIds,
+  normalizeBulkSelection,
+} from '../utils/folderTree';
+import {
+  clearNoteHistory,
+  getNoteHistory,
+  saveNoteSnapshot,
+} from '../utils/noteHistory';
 
 export default function DashboardPage() {
   const { user, signOut } = useAuth();
   const { t, lang } = useLanguage();
+  const { showToast } = useToast();
+  const userId = user?.id || null;
 
   const [activeNoteId, setActiveNoteId] = useState(null);
   const activeNoteIdRef = useRef(activeNoteId);
@@ -52,14 +71,45 @@ export default function DashboardPage() {
     activeNoteIdRef.current = activeNoteId;
   }, [activeNoteId]);
 
-  const [expandedFolders, setExpandedFolders] = useState(() => new Set());
+  const [expandedState, setExpandedState] = useState(() => ({
+    userId,
+    set: loadExpandedFolders(userId),
+  }));
+  const expandedInitialized =
+    expandedState.userId === userId ? expandedState.set : loadExpandedFolders(userId);
+  const expandedFolders = useMemo(
+    () => expandedInitialized || new Set(),
+    [expandedInitialized]
+  );
+
+  const updateExpandedFolders = useCallback(
+    (updater) => {
+      setExpandedState((prev) => {
+        const base =
+          prev.userId === userId
+            ? prev.set || new Set()
+            : loadExpandedFolders(userId) || new Set();
+        const next = typeof updater === 'function' ? updater(base) : updater;
+        const nextSet = next instanceof Set ? next : new Set(next);
+        saveExpandedFolders(userId, nextSet);
+        return { userId, set: nextSet };
+      });
+    },
+    [userId]
+  );
+
   const [strictPrefs, setStrictPrefs] = useState(loadFolderStrictPrefs);
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 1024 : true
   );
   const [focusMode, setFocusMode] = useState(false);
   const [creatingFolderRequest, setCreatingFolderRequest] = useState(false);
+
+  // Modales y estado de acciones
   const [confirmState, setConfirmState] = useState(null);
+  const [moveTargetState, setMoveTargetState] = useState(null);
+  const [trashModalOpen, setTrashModalOpen] = useState(false);
+  const [historyModalOpen, setHistoryModalOpen] = useState(false);
   const [flashcardSession, setFlashcardSession] = useState(null);
   const [examSession, setExamSession] = useState(null);
   const [scanModalState, setScanModalState] = useState(null);
@@ -68,7 +118,15 @@ export default function DashboardPage() {
   const [quickAddQuestionOpen, setQuickAddQuestionOpen] = useState(false);
   const [actionError, setActionError] = useState('');
 
-  const userId = user?.id || null;
+  // Selección múltiple (Bulk Move / Trash)
+  const [selectionMode, setSelectionMode] = useState(false);
+  const [selectedFolderIds, setSelectedFolderIds] = useState(() => new Set());
+  const [selectedNoteIds, setSelectedNoteIds] = useState(() => new Set());
+  const [bulkBusy, setBulkBusy] = useState(false);
+
+  const creatingNoteLockRef = useRef(false);
+  const trashBusyRef = useRef(false);
+
   const [studyActivity, setStudyActivity] = useState(() => ({
     userId,
     days: loadStudyDays(userId),
@@ -90,12 +148,20 @@ export default function DashboardPage() {
 
   const {
     notes,
+    trashedNotes,
     loading: loadingNotes,
     error: notesError,
     createNote,
     renameNote,
-    deleteNote,
-    removeNotesByFolder,
+    moveNote,
+    moveNotes,
+    restoreNoteFolders,
+    softDeleteNotes,
+    softDeleteNotesByFolders,
+    restoreNotes,
+    permanentlyDeleteNotes,
+    emptyTrashedNotes,
+    removeTrashedNotesByFolders,
     patchLocalNote,
     updateFlashcardStats,
     updateExamStats,
@@ -104,13 +170,26 @@ export default function DashboardPage() {
 
   const {
     folders,
+    trashedFolders,
     loading: loadingFolders,
     error: foldersError,
     createFolder,
     createFolders,
+    createUnitsBatch,
     renameFolder,
-    deleteFolder,
+    moveFolder,
+    moveFolders,
+    restoreFolderParents,
+    softDeleteFolders,
+    restoreFolders,
+    permanentlyDeleteFolders,
+    emptyTrashedFolders,
   } = useFolders(user);
+
+  const trashedFoldersRef = useRef(trashedFolders);
+  useEffect(() => {
+    trashedFoldersRef.current = trashedFolders;
+  }, [trashedFolders]);
 
   const activeNote = useMemo(
     () => notes.find((n) => n.id === activeNoteId) || null,
@@ -122,27 +201,61 @@ export default function DashboardPage() {
     activeNoteRef.current = activeNote;
   }, [activeNote]);
 
+  // Sembrar instantánea inicial cuando se abre un apunte sin historial local previo
+  useEffect(() => {
+    if (
+      activeNote?.id &&
+      (activeNote.content || '').trim().length > 0 &&
+      getNoteHistory(activeNote.id).length === 0
+    ) {
+      saveNoteSnapshot(activeNote.id, {
+        title: activeNote.title || '',
+        content: activeNote.content || '',
+      });
+    }
+  }, [activeNote?.id, activeNote?.title, activeNote?.content]);
+
   const activeFolder = useMemo(
     () =>
       activeNote ? folders.find((f) => f.id === activeNote.folder_id) || null : null,
     [folders, activeNote]
   );
 
+  const activeFolderPath = useMemo(
+    () => (activeNote?.folder_id ? getFolderPath(activeNote.folder_id, folders) : []),
+    [activeNote, folders]
+  );
+
   const effectiveFocusMode = Boolean(activeNote && focusMode);
   const showOnboarding =
-    !loadingFolders && !foldersError && folders.length === 0;
+    !loadingFolders &&
+    !loadingNotes &&
+    !foldersError &&
+    folders.length === 0 &&
+    trashedFolders.length === 0 &&
+    trashedNotes.length === 0;
 
-  // Expandir la primera carpeta en la barra lateral sin forzar apertura de una nota
+  // Solo en cuentas sin estado guardado previo en localStorage, expandir la primera carpeta raíz
   useEffect(() => {
-    if (!loadingFolders && folders.length > 0 && expandedFolders.size === 0) {
-      setExpandedFolders(new Set([folders[0].id]));
+    if (!loadingFolders && folders.length > 0 && expandedInitialized === null) {
+      const firstRoot = folders.find((f) => !f.parent_id) || folders[0];
+      updateExpandedFolders(new Set([firstRoot.id]));
     }
-  }, [loadingFolders, folders, expandedFolders.size]);
+  }, [loadingFolders, folders, expandedInitialized, updateExpandedFolders]);
 
-  // Atajos globales del Modo Enfoque: Ctrl+Shift+F (alternar) y Esc (salir)
+  const clearSelection = useCallback(() => {
+    setSelectionMode(false);
+    setSelectedFolderIds(new Set());
+    setSelectedNoteIds(new Set());
+  }, []);
+
+  // Atajos globales: Esc para salir de selección o Modo Enfoque; Ctrl+Shift+F para Enfoque
   useEffect(() => {
     const hasOpenModal = Boolean(
       confirmState ||
+        moveTargetState ||
+        trashModalOpen ||
+        historyModalOpen ||
         flashcardSession ||
         examSession ||
         scanModalState ||
@@ -164,9 +277,16 @@ export default function DashboardPage() {
         return;
       }
 
-      if (e.key === 'Escape' && effectiveFocusMode && !hasOpenModal) {
-        e.preventDefault();
-        setFocusMode(false);
+      if (e.key === 'Escape' && !hasOpenModal) {
+        if (selectionMode) {
+          e.preventDefault();
+          clearSelection();
+          return;
+        }
+        if (effectiveFocusMode) {
+          e.preventDefault();
+          setFocusMode(false);
+        }
       }
     };
 
@@ -174,7 +294,12 @@ export default function DashboardPage() {
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
     effectiveFocusMode,
+    selectionMode,
+    clearSelection,
     confirmState,
+    moveTargetState,
+    trashModalOpen,
+    historyModalOpen,
     flashcardSession,
     examSession,
     scanModalState,
@@ -200,40 +325,62 @@ export default function DashboardPage() {
     (saved) => {
       if (saved?.id) {
         patchLocalNote(saved.id, { updated_at: saved.updated_at });
+        const latest = activeNoteRef.current;
+        if (latest?.id === saved.id) {
+          saveNoteSnapshot(saved.id, {
+            title: latest.title || '',
+            content: latest.content || '',
+          });
+        }
       }
     },
     [patchLocalNote]
   );
 
-  const { saveStatus, scheduleSave, flushPending } = useAutoSave({
+  const { saveStatus, scheduleSave, flushPending, cancelPending } = useAutoSave({
     note: activeNote,
     onSaved: handleAutoSaved,
     defaultTitle: t('common.untitled'),
     delay: 1000,
   });
 
-  const handleToggleExpand = useCallback((folderId) => {
-    setExpandedFolders((prev) => {
-      const next = new Set(prev);
-      if (next.has(folderId)) {
-        next.delete(folderId);
-      } else {
-        next.add(folderId);
-      }
-      return next;
-    });
-  }, []);
+  const handleToggleExpand = useCallback(
+    (folderId) => {
+      updateExpandedFolders((prev) => {
+        const next = new Set(prev);
+        if (next.has(folderId)) {
+          next.delete(folderId);
+        } else {
+          next.add(folderId);
+        }
+        return next;
+      });
+    },
+    [updateExpandedFolders]
+  );
 
-  const handleSelectNote = useCallback((note) => {
-    if (!note) return;
-    setActiveNoteId(note.id);
-    setExpandedFolders((prev) => {
-      if (prev.has(note.folder_id)) return prev;
-      const next = new Set(prev);
-      next.add(note.folder_id);
-      return next;
-    });
-  }, []);
+  const handleExpandFolder = useCallback(
+    (folderId, sourceFolders = folders) => {
+      if (!folderId) return;
+      const ancestors = getFolderPath(folderId, sourceFolders).map((f) => f.id);
+      updateExpandedFolders((prev) => {
+        const next = new Set(prev);
+        next.add(folderId);
+        for (const id of ancestors) next.add(id);
+        return next;
+      });
+    },
+    [folders, updateExpandedFolders]
+  );
+
+  const handleSelectNote = useCallback(
+    (note) => {
+      if (!note) return;
+      setActiveNoteId(note.id);
+      handleExpandFolder(note.folder_id);
+    },
+    [handleExpandFolder]
+  );
 
   const handleSelectToday = useCallback(() => {
     flushPending();
@@ -241,17 +388,131 @@ export default function DashboardPage() {
     setActiveNoteId(null);
   }, [flushPending]);
 
+  // --- Selección múltiple ---
+  const handleToggleSelectionMode = useCallback(() => {
+    setSelectionMode((prev) => {
+      if (prev) {
+        setSelectedFolderIds(new Set());
+        setSelectedNoteIds(new Set());
+      }
+      return !prev;
+    });
+  }, []);
+
+  const handleToggleSelectFolder = useCallback((folderId) => {
+    setSelectedFolderIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(folderId)) next.delete(folderId);
+      else next.add(folderId);
+      return next;
+    });
+  }, []);
+
+  const handleToggleSelectNote = useCallback((noteId) => {
+    setSelectedNoteIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(noteId)) next.delete(noteId);
+      else next.add(noteId);
+      return next;
+    });
+  }, []);
+
+  const handleCtrlSelectFolder = useCallback((folderId) => {
+    setSelectionMode(true);
+    setSelectedFolderIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(folderId)) next.delete(folderId);
+      else next.add(folderId);
+      return next;
+    });
+  }, []);
+
+  const handleCtrlSelectNote = useCallback((noteId) => {
+    setSelectionMode(true);
+    setSelectedNoteIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(noteId)) next.delete(noteId);
+      else next.add(noteId);
+      return next;
+    });
+  }, []);
+
+  const normalizedBulkSelection = useMemo(() => {
+    const normalized = normalizeBulkSelection(
+      selectedFolderIds,
+      selectedNoteIds,
+      folders,
+      notes
+    );
+    return {
+      ...normalized,
+      totalSelectedCount: selectedFolderIds.size + selectedNoteIds.size,
+    };
+  }, [selectedFolderIds, selectedNoteIds, folders, notes]);
+
+  // --- CRUD Carpetas y Apuntes ---
   const handleCreateFolder = async (name, icon = '📁') => {
     setActionError('');
     try {
-      const created = await createFolder(name, icon);
+      const created = await createFolder({ name, icon, parentId: null });
       if (created) {
-        setExpandedFolders((prev) => new Set(prev).add(created.id));
+        updateExpandedFolders((prev) => new Set(prev).add(created.id));
       }
       return created;
     } catch (err) {
       setActionError(err.message || t('errors.createFolder'));
       throw err;
+    }
+  };
+
+  const handleCreateSubfolder = async (name, parentId) => {
+    setActionError('');
+    try {
+      const created = await createFolder({ name, icon: '', parentId });
+      if (created) {
+        if (strictPrefs?.[parentId]) {
+          setStrictPrefs((prev) => {
+            const next = { ...prev, [created.id]: true };
+            saveFolderStrictPrefs(next);
+            return next;
+          });
+        }
+        handleExpandFolder(parentId);
+      }
+      return created;
+    } catch (err) {
+      const msg =
+        err?.code === 'MAX_FOLDER_DEPTH'
+          ? t('errors.maxDepthReached')
+          : err.message || t('errors.createFolder');
+      setActionError(msg);
+      throw err;
+    }
+  };
+
+  const handleCreateUnitsBatch = async (parentFolderId) => {
+    setActionError('');
+    try {
+      const created = await createUnitsBatch(parentFolderId, 4, lang);
+      if (created.length > 0 && strictPrefs?.[parentFolderId]) {
+        setStrictPrefs((prev) => {
+          const next = { ...prev };
+          for (const unit of created) {
+            next[unit.id] = true;
+          }
+          saveFolderStrictPrefs(next);
+          return next;
+        });
+      }
+      handleExpandFolder(parentFolderId);
+      return created;
+    } catch (err) {
+      const msg =
+        err?.code === 'MAX_FOLDER_DEPTH'
+          ? t('errors.maxDepthReached')
+          : err.message || t('errors.createUnits');
+      setActionError(msg);
+      return [];
     }
   };
 
@@ -265,16 +526,9 @@ export default function DashboardPage() {
     }
   };
 
-  const handleRequestDeleteFolder = (folder) => {
-    setConfirmState({
-      type: 'folder',
-      item: folder,
-      title: t('confirm.deleteFolderTitle', { name: folder.name }),
-      message: t('confirm.deleteFolderMessage'),
-    });
-  };
-
   const handleCreateNote = async (folderId) => {
+    if (creatingNoteLockRef.current) return;
+    creatingNoteLockRef.current = true;
     setActionError('');
     try {
       const targetFolderId = folderId || folders[0]?.id;
@@ -283,7 +537,7 @@ export default function DashboardPage() {
       flushPending();
       const created = await createNote(targetFolderId, t('note.newDefault'));
       if (created) {
-        setExpandedFolders((prev) => new Set(prev).add(targetFolderId));
+        handleExpandFolder(targetFolderId);
         setFocusMode(false);
         setActiveNoteId(created.id);
         if (window.innerWidth < 1024) {
@@ -292,6 +546,8 @@ export default function DashboardPage() {
       }
     } catch (err) {
       setActionError(err.message || t('errors.createNote'));
+    } finally {
+      creatingNoteLockRef.current = false;
     }
   };
 
@@ -305,47 +561,416 @@ export default function DashboardPage() {
     }
   };
 
-  const handleRequestDeleteNote = (note) => {
-    setConfirmState({
-      type: 'note',
-      item: note,
-      title: t('confirm.deleteNoteTitle', {
-        name: note.title || t('common.untitled'),
-      }),
-      message: t('confirm.deleteNoteMessage'),
-    });
-  };
-
-  const handleConfirmDelete = async () => {
-    if (!confirmState) return;
-    const { type, item } = confirmState;
-    setConfirmState(null);
+  // --- Envío a Papelera (borrado lógico) con Deshacer y cierre seguro del editor ---
+  const handleTrashFolder = async (folder) => {
+    if (!folder || trashBusyRef.current) return;
+    trashBusyRef.current = true;
     setActionError('');
 
+    const subtreeIds = getSubtreeFolderIds(folder.id, folders);
+    const subtreeSet = new Set(subtreeIds);
+    const activeNotesInside = notes
+      .filter((n) => subtreeSet.has(n.folder_id))
+      .map((n) => n.id);
+
+    cancelPending(activeNotesInside);
+
+    if (activeNoteRef.current && subtreeSet.has(activeNoteRef.current.folder_id)) {
+      setFocusMode(false);
+      setActiveNoteId(null);
+    }
+
     try {
-      if (type === 'folder') {
-        await deleteFolder(item.id);
-        removeNotesByFolder(item.id);
-        if (activeNote?.folder_id === item.id) {
-          setFocusMode(false);
-          setActiveNoteId(null);
-        }
-      } else if (type === 'note') {
-        await deleteNote(item.id);
-        if (activeNoteId === item.id) {
-          setFocusMode(false);
-          setActiveNoteId(null);
-        }
-      }
+      const deletedAt = new Date().toISOString();
+      const { affectedIds: affectedFolderIds } = await softDeleteFolders(
+        [folder.id],
+        deletedAt
+      );
+      const affectedNoteIds = await softDeleteNotesByFolders(
+        affectedFolderIds,
+        deletedAt
+      );
+
+      updateExpandedFolders((prev) => {
+        const next = new Set(prev);
+        for (const id of affectedFolderIds) next.delete(id);
+        return next;
+      });
+
+      showToast({
+        message: t('toast.trashedFolder', { name: folder.name }),
+        onUndo: async () => {
+          try {
+            const ancestorIds = getTrashedAncestorIds(
+              folder.parent_id,
+              folders,
+              trashedFoldersRef.current
+            );
+            const foldersToRestore = Array.from(
+              new Set([...ancestorIds, ...affectedFolderIds])
+            );
+            await restoreFolders(foldersToRestore);
+            if (affectedNoteIds.length > 0) {
+              await restoreNotes(affectedNoteIds);
+            }
+          } catch (err) {
+            setActionError(err.message || t('errors.undo'));
+            throw err;
+          }
+        },
+      });
     } catch (err) {
-      setActionError(err.message || t('errors.delete'));
+      setActionError(err.message || t('errors.trash'));
+    } finally {
+      trashBusyRef.current = false;
     }
   };
 
+  const handleTrashNote = async (note) => {
+    if (!note || trashBusyRef.current) return;
+    trashBusyRef.current = true;
+    setActionError('');
+
+    cancelPending([note.id]);
+    if (activeNoteIdRef.current === note.id) {
+      setFocusMode(false);
+      setActiveNoteId(null);
+    }
+
+    try {
+      const deletedAt = new Date().toISOString();
+      const affectedNoteIds = await softDeleteNotes([note.id], deletedAt);
+
+      showToast({
+        message: t('toast.trashedNote', {
+          name: note.title || t('common.untitled'),
+        }),
+        onUndo: async () => {
+          try {
+            const ancestorIds = getTrashedAncestorIds(
+              note.folder_id,
+              folders,
+              trashedFoldersRef.current
+            );
+            if (ancestorIds.length > 0) {
+              await restoreFolders(ancestorIds);
+            }
+            if (affectedNoteIds.length > 0) {
+              await restoreNotes(affectedNoteIds);
+            }
+          } catch (err) {
+            setActionError(err.message || t('errors.undo'));
+            throw err;
+          }
+        },
+      });
+    } catch (err) {
+      setActionError(err.message || t('errors.trash'));
+    } finally {
+      trashBusyRef.current = false;
+    }
+  };
+
+  const handleBulkTrash = async () => {
+    if (bulkBusy || normalizedBulkSelection.totalSelectedCount === 0) return;
+    setBulkBusy(true);
+    setActionError('');
+
+    const { rootFolderIds, standaloneNotes, coveredFolderIds } = normalizedBulkSelection;
+    const standaloneIds = standaloneNotes.map((n) => n.id);
+    const notesInCoveredFolders = notes
+      .filter((n) => coveredFolderIds.has(n.folder_id))
+      .map((n) => n.id);
+    const allPotentialNotes = Array.from(
+      new Set([...notesInCoveredFolders, ...standaloneIds])
+    );
+
+    cancelPending(allPotentialNotes);
+
+    const active = activeNoteRef.current;
+    if (
+      active &&
+      (coveredFolderIds.has(active.folder_id) || allPotentialNotes.includes(active.id))
+    ) {
+      setFocusMode(false);
+      setActiveNoteId(null);
+    }
+
+    try {
+      const deletedAt = new Date().toISOString();
+      let affectedFolderIds = [];
+      let affectedNotesFromFolders = [];
+      let affectedNotesDirect = [];
+
+      if (rootFolderIds.length > 0) {
+        const res = await softDeleteFolders(rootFolderIds, deletedAt);
+        affectedFolderIds = res.affectedIds;
+        if (affectedFolderIds.length > 0) {
+          affectedNotesFromFolders = await softDeleteNotesByFolders(
+            affectedFolderIds,
+            deletedAt
+          );
+        }
+      }
+
+      if (standaloneIds.length > 0) {
+        affectedNotesDirect = await softDeleteNotes(standaloneIds, deletedAt);
+      }
+
+      const allAffectedNotes = Array.from(
+        new Set([...affectedNotesFromFolders, ...affectedNotesDirect])
+      );
+
+      updateExpandedFolders((prev) => {
+        const next = new Set(prev);
+        for (const id of affectedFolderIds) next.delete(id);
+        return next;
+      });
+
+      const toastCount = normalizedBulkSelection.totalSelectedCount;
+      clearSelection();
+
+      showToast({
+        message: t('toast.trashedBulk', { count: toastCount }),
+        onUndo: async () => {
+          try {
+            if (affectedFolderIds.length > 0) {
+              await restoreFolders(affectedFolderIds);
+            }
+            if (allAffectedNotes.length > 0) {
+              await restoreNotes(allAffectedNotes);
+            }
+          } catch (err) {
+            setActionError(err.message || t('errors.undo'));
+            throw err;
+          }
+        },
+      });
+    } catch (err) {
+      setActionError(err.message || t('errors.trash'));
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  // --- Movimiento individual y en lote con Deshacer ---
+  const handleConfirmMoveTarget = async (targetFolderId) => {
+    if (!moveTargetState) return;
+    const { mode, item } = moveTargetState;
+    setActionError('');
+
+    try {
+      if (mode === 'folder') {
+        const prevParentId = item.parent_id || null;
+        await moveFolder(item.id, targetFolderId);
+        if (targetFolderId) {
+          handleExpandFolder(targetFolderId);
+        }
+        showToast({
+          message: t('toast.movedFolder', { name: item.name }),
+          onUndo: async () => {
+            try {
+              await moveFolder(item.id, prevParentId);
+            } catch (err) {
+              setActionError(err.message || t('errors.undo'));
+              throw err;
+            }
+          },
+        });
+      } else if (mode === 'note') {
+        const prevFolderId = item.folder_id;
+        await moveNote(item.id, targetFolderId);
+        handleExpandFolder(targetFolderId);
+        showToast({
+          message: t('toast.movedNote', {
+            name: item.title || t('common.untitled'),
+          }),
+          onUndo: async () => {
+            try {
+              await moveNote(item.id, prevFolderId);
+            } catch (err) {
+              setActionError(err.message || t('errors.undo'));
+              throw err;
+            }
+          },
+        });
+      } else if (mode === 'bulk') {
+        setBulkBusy(true);
+        const { rootFolderIds, standaloneNotes, totalSelectedCount } =
+          normalizedBulkSelection;
+
+        const prevFolderEntries = rootFolderIds.map((id) => ({
+          id,
+          parentId: folders.find((f) => f.id === id)?.parent_id || null,
+        }));
+        const prevNoteEntries = standaloneNotes.map((n) => ({
+          id: n.id,
+          folderId: n.folder_id,
+        }));
+
+        await Promise.all([
+          rootFolderIds.length > 0
+            ? moveFolders(rootFolderIds, targetFolderId)
+            : Promise.resolve(),
+          standaloneNotes.length > 0 && targetFolderId
+            ? moveNotes(
+                standaloneNotes.map((n) => n.id),
+                targetFolderId
+              )
+            : Promise.resolve(),
+        ]);
+
+        if (targetFolderId) {
+          handleExpandFolder(targetFolderId);
+        }
+        clearSelection();
+
+        showToast({
+          message: t('toast.movedBulk', { count: totalSelectedCount }),
+          onUndo: async () => {
+            try {
+              await Promise.all([
+                restoreFolderParents(prevFolderEntries),
+                restoreNoteFolders(prevNoteEntries),
+              ]);
+            } catch (err) {
+              setActionError(err.message || t('errors.undo'));
+              throw err;
+            }
+          },
+        });
+      }
+    } catch (err) {
+      if (mode === 'folder' || mode === 'bulk') {
+        setActionError(
+          err?.code === 'MAX_FOLDER_DEPTH'
+            ? t('errors.maxDepthReached')
+            : err.message || t('errors.moveFolder')
+        );
+      } else {
+        setActionError(err.message || t('errors.moveNote'));
+      }
+      throw err;
+    } finally {
+      setBulkBusy(false);
+    }
+  };
+
+  // --- Papelera: Restaurar y Eliminar Definitivamente ---
+  const handleRestoreFolderFromTrash = async (folder) => {
+    setActionError('');
+    try {
+      const ancestorIds = getTrashedAncestorIds(
+        folder.parent_id,
+        folders,
+        trashedFolders
+      );
+      const subtreeIds = getSubtreeFolderIds(folder.id, trashedFolders);
+      const targetDeletedMs = Date.parse(folder.deleted_at || '');
+      const matchingBatchFolderIds = trashedFolders
+        .filter((f) => {
+          if (!subtreeIds.includes(f.id)) return false;
+          if (f.id === folder.id) return true;
+          const ms = Date.parse(f.deleted_at || '');
+          return (
+            Number.isFinite(targetDeletedMs) &&
+            Number.isFinite(ms) &&
+            Math.abs(ms - targetDeletedMs) <= 5000
+          );
+        })
+        .map((f) => f.id);
+
+      const batchSet = new Set(matchingBatchFolderIds);
+      const matchingBatchNoteIds = trashedNotes
+        .filter((n) => {
+          if (!batchSet.has(n.folder_id)) return false;
+          const ms = Date.parse(n.deleted_at || '');
+          return (
+            Number.isFinite(targetDeletedMs) &&
+            Number.isFinite(ms) &&
+            Math.abs(ms - targetDeletedMs) <= 5000
+          );
+        })
+        .map((n) => n.id);
+
+      const folderIdsToRestore = Array.from(
+        new Set([...ancestorIds, ...matchingBatchFolderIds])
+      );
+
+      const restoredFolders = await restoreFolders(folderIdsToRestore);
+      if (matchingBatchNoteIds.length > 0) {
+        await restoreNotes(matchingBatchNoteIds);
+      }
+
+      handleExpandFolder(folder.id, [...folders, ...restoredFolders]);
+      showToast({
+        message: t('toast.restoredFolder', { name: folder.name }),
+      });
+    } catch (err) {
+      setActionError(err.message || t('errors.restore'));
+    }
+  };
+
+  const handleRestoreNoteFromTrash = async (note) => {
+    setActionError('');
+    try {
+      const ancestorIds = getTrashedAncestorIds(
+        note.folder_id,
+        folders,
+        trashedFolders
+      );
+      let restoredAncestors = [];
+      if (ancestorIds.length > 0) {
+        restoredAncestors = await restoreFolders(ancestorIds);
+      }
+      await restoreNotes([note.id]);
+
+      if (note.folder_id) {
+        handleExpandFolder(note.folder_id, [...folders, ...restoredAncestors]);
+      }
+      showToast({
+        message: t('toast.restoredNote', {
+          name: note.title || t('common.untitled'),
+        }),
+      });
+    } catch (err) {
+      setActionError(err.message || t('errors.restore'));
+    }
+  };
+
+  const handleConfirmPermanentDelete = async () => {
+    if (!confirmState) return;
+    const { type, item } = confirmState;
+    setActionError('');
+
+    try {
+      if (type === 'permanentFolder') {
+        const subtreeIds = getSubtreeFolderIds(item.id, trashedFolders);
+        const subtreeSet = new Set(subtreeIds);
+        const notesInside = trashedNotes.filter((n) => subtreeSet.has(n.folder_id));
+        const removedSubtree = await permanentlyDeleteFolders([item.id]);
+        removeTrashedNotesByFolders(removedSubtree);
+        for (const n of notesInside) clearNoteHistory(n.id);
+      } else if (type === 'permanentNote') {
+        await permanentlyDeleteNotes([item.id]);
+        clearNoteHistory(item.id);
+      } else if (type === 'emptyTrash') {
+        const allTrashedNoteIds = trashedNotes.map((n) => n.id);
+        await Promise.all([emptyTrashedFolders(), emptyTrashedNotes()]);
+        for (const id of allTrashedNoteIds) clearNoteHistory(id);
+        showToast({ message: t('toast.trashEmptied'), variant: 'info' });
+      }
+      setConfirmState(null);
+    } catch (err) {
+      setActionError(err.message || t('errors.permanentDelete'));
+    }
+  };
+
+  // --- Edición e Historial local ---
   const handleChangeTitle = useCallback(
     (nextTitle) => {
       const current = activeNoteRef.current;
-      if (!current) return;
+      if (!current || current.deleted_at) return;
       activeNoteRef.current = { ...current, title: nextTitle };
       patchLocalNote(current.id, { title: nextTitle });
       scheduleSave(current.id, { title: nextTitle });
@@ -356,7 +981,7 @@ export default function DashboardPage() {
   const handleChangeContent = useCallback(
     (nextContent) => {
       const current = activeNoteRef.current;
-      if (!current) return;
+      if (!current || current.deleted_at) return;
       activeNoteRef.current = { ...current, content: nextContent };
       patchLocalNote(current.id, { content: nextContent });
       scheduleSave(current.id, { content: nextContent });
@@ -367,12 +992,37 @@ export default function DashboardPage() {
   const handleChangeDate = useCallback(
     (nextDate) => {
       const current = activeNoteRef.current;
-      if (!current) return;
+      if (!current || current.deleted_at) return;
       activeNoteRef.current = { ...current, note_date: nextDate };
       patchLocalNote(current.id, { note_date: nextDate });
       scheduleSave(current.id, { note_date: nextDate });
     },
     [patchLocalNote, scheduleSave]
+  );
+
+  const handleRestoreHistorySnapshot = useCallback(
+    async (snapshot) => {
+      const current = activeNoteRef.current;
+      if (!current || !snapshot) return;
+
+      cancelPending([current.id]);
+
+      if ((current.content || '').trim().length > 0) {
+        saveNoteSnapshot(
+          current.id,
+          { title: current.title || '', content: current.content || '' },
+          { force: true }
+        );
+      }
+
+      const nextTitle = snapshot.title || t('common.untitled');
+      await updateNoteContentNow(current.id, snapshot.content, { title: nextTitle });
+      showToast({
+        message: t('history.restoredToast'),
+        variant: 'info',
+      });
+    },
+    [cancelPending, updateNoteContentNow, showToast, t]
   );
 
   const handleSignOut = async () => {
@@ -391,36 +1041,52 @@ export default function DashboardPage() {
 
   const handleOnboardingDaw = async () => {
     const template = getDawTemplate(lang);
-    const createdFolders = await createFolders(template.folders);
-    if (createdFolders.length > 0) {
-      setStrictPrefs((prev) => {
-        const next = { ...prev };
-        for (const f of createdFolders) {
-          next[f.id] = true;
-        }
-        saveFolderStrictPrefs(next);
-        return next;
-      });
-      const firstFolder = createdFolders[0];
-      const welcome = await createNote(firstFolder.id, template.welcome.title, {
+    const courseFolder = await createFolder({
+      name: template.course.name,
+      icon: template.course.icon,
+      parentId: null,
+    });
+    if (!courseFolder) return;
+
+    const createdSubjects = await createFolders(template.folders, courseFolder.id);
+    const allCreated = [courseFolder, ...createdSubjects];
+
+    setStrictPrefs((prev) => {
+      const next = { ...prev };
+      for (const f of allCreated) {
+        next[f.id] = true;
+      }
+      saveFolderStrictPrefs(next);
+      return next;
+    });
+
+    if (createdSubjects.length > 0) {
+      const firstSubject = createdSubjects[0];
+      const welcome = await createNote(firstSubject.id, template.welcome.title, {
         content: template.welcome.content,
       });
-      setExpandedFolders(new Set([firstFolder.id]));
+      updateExpandedFolders(new Set([courseFolder.id, firstSubject.id]));
       if (welcome) setActiveNoteId(welcome.id);
+    } else {
+      updateExpandedFolders(new Set([courseFolder.id]));
     }
   };
 
   const handleOnboardingCustom = async (items) => {
-    const created = await createFolders(items);
+    const created = await createFolders(items, null);
     if (created.length > 0) {
-      setExpandedFolders(new Set([created[0].id]));
+      updateExpandedFolders(new Set([created[0].id]));
     }
   };
 
   const handleOnboardingBlank = async () => {
-    const created = await createFolder(t('onboarding.blankFolderName'), '📁');
+    const created = await createFolder({
+      name: t('onboarding.blankFolderName'),
+      icon: '📁',
+      parentId: null,
+    });
     if (created) {
-      setExpandedFolders(new Set([created.id]));
+      updateExpandedFolders(new Set([created.id]));
     }
   };
 
@@ -451,10 +1117,13 @@ export default function DashboardPage() {
     if (!flashcardSession) return [];
     if (flashcardSession.mode === 'today') return [];
     if (flashcardSession.mode === 'folder') {
-      return notes.filter((n) => n.folder_id === flashcardSession.folderId);
+      const subtreeSet = new Set(
+        getSubtreeFolderIds(flashcardSession.folderId, folders)
+      );
+      return notes.filter((n) => subtreeSet.has(n.folder_id));
     }
     return notes.filter((n) => n.id === flashcardSession.noteId);
-  }, [flashcardSession, notes]);
+  }, [flashcardSession, folders, notes]);
 
   const handleOpenNoteFlashcards = useCallback(() => {
     const current = activeNoteRef.current;
@@ -503,7 +1172,8 @@ export default function DashboardPage() {
   const handleStudyFolderFlashcards = useCallback(
     (folder) => {
       if (!folder) return;
-      const folderNotes = notes.filter((n) => n.folder_id === folder.id);
+      const subtreeSet = new Set(getSubtreeFolderIds(folder.id, folders));
+      const folderNotes = notes.filter((n) => subtreeSet.has(n.folder_id));
       const allCards = folderNotes.flatMap((n) =>
         parseFlashcardsFromContent(n.content || '', n)
       );
@@ -517,7 +1187,7 @@ export default function DashboardPage() {
         targetBlockRef: null,
       });
     },
-    [notes, t]
+    [folders, notes, t]
   );
 
   const handleStartTodayReview = useCallback(() => {
@@ -532,7 +1202,17 @@ export default function DashboardPage() {
   }, [todaySummary.dueCards, t]);
 
   const handleReviewAllTodayCards = useCallback(() => {
-    const allCards = todaySummary.folderSummaries.flatMap((f) => f.allCards);
+    const seenIds = new Set();
+    const allCards = [];
+    for (const f of todaySummary.folderSummaries) {
+      for (const c of f.allCards) {
+        const key = `${c.noteId}:${c.id}`;
+        if (!seenIds.has(key)) {
+          seenIds.add(key);
+          allCards.push(c);
+        }
+      }
+    }
     if (allCards.length === 0) return;
     setFlashcardSession({
       sessionKey: `today-all-${Date.now()}`,
@@ -594,6 +1274,25 @@ export default function DashboardPage() {
         grouped.get(c.noteId).push(c);
       }
 
+      // Capturar valores previos antes de reiniciar para poder Deshacer en 1 clic
+      const previousEntriesByNoteId = new Map();
+      for (const [noteId, cardList] of grouped.entries()) {
+        const noteObj = notes.find((n) => n.id === noteId);
+        const currentStats = noteObj?.flashcard_stats || {};
+        const savedEntries = {};
+        for (const c of cardList) {
+          if (currentStats[c.id] !== undefined) {
+            savedEntries[c.id] = currentStats[c.id];
+          }
+          if (c.legacyId && currentStats[c.legacyId] !== undefined) {
+            savedEntries[c.legacyId] = currentStats[c.legacyId];
+          }
+        }
+        if (Object.keys(savedEntries).length > 0) {
+          previousEntriesByNoteId.set(noteId, savedEntries);
+        }
+      }
+
       try {
         await Promise.all(
           Array.from(grouped.entries()).map(([noteId, cardList]) =>
@@ -607,11 +1306,36 @@ export default function DashboardPage() {
             })
           )
         );
+
+        showToast({
+          message: t('toast.flashcardsReset'),
+          onUndo: async () => {
+            try {
+              await Promise.all(
+                Array.from(previousEntriesByNoteId.entries()).map(
+                  ([noteId, savedEntries]) =>
+                    updateFlashcardStats(noteId, (prev) => ({
+                      ...prev,
+                      ...savedEntries,
+                    }))
+                )
+              );
+              setFlashcardSession((prev) =>
+                prev
+                  ? { ...prev, sessionKey: `${prev.mode}-undo-${Date.now()}` }
+                  : null
+              );
+            } catch (err) {
+              setActionError(err.message || t('errors.undo'));
+              throw err;
+            }
+          },
+        });
       } catch (err) {
         setActionError(err.message || t('errors.flashcardReset'));
       }
     },
-    [updateFlashcardStats, t]
+    [notes, updateFlashcardStats, showToast, t]
   );
 
   const handleAddFlashcard = useCallback(
@@ -662,7 +1386,8 @@ export default function DashboardPage() {
   const handleStartFolderExam = useCallback(
     (folder) => {
       if (!folder) return;
-      const folderNotes = notes.filter((n) => n.folder_id === folder.id);
+      const subtreeSet = new Set(getSubtreeFolderIds(folder.id, folders));
+      const folderNotes = notes.filter((n) => subtreeSet.has(n.folder_id));
       const isStrict = Boolean(strictPrefs?.[folder.id]);
       const allQuestions = getExamQuestionsForNotes(folderNotes, lang, {
         strict: isStrict,
@@ -676,7 +1401,7 @@ export default function DashboardPage() {
         questions: allQuestions,
       });
     },
-    [notes, t, lang, strictPrefs]
+    [folders, notes, t, lang, strictPrefs]
   );
 
   const handleQuickAddCard = useCallback(
@@ -756,7 +1481,7 @@ export default function DashboardPage() {
     [examSession, updateExamStats, trackStudyActivity, t]
   );
 
-  // --- Escáner / Pegar apuntes ---
+  // --- Importar / Pegar apuntes ---
   const handleOpenScanModal = useCallback((defaultFolderId) => {
     setScanModalState({
       key: `scan-${Date.now()}`,
@@ -769,7 +1494,7 @@ export default function DashboardPage() {
       flushPending();
       const created = await createNote(folderId, title, { content, noteDate });
       if (created) {
-        setExpandedFolders((prev) => new Set(prev).add(folderId));
+        handleExpandFolder(folderId);
         setFocusMode(false);
         setActiveNoteId(created.id);
         if (window.innerWidth < 1024) {
@@ -777,20 +1502,21 @@ export default function DashboardPage() {
         }
       }
     },
-    [createNote, flushPending]
+    [createNote, flushPending, handleExpandFolder]
   );
 
   const handleOpenFirstFolderNote = useCallback(
     (folderId) => {
-      setExpandedFolders((prev) => new Set(prev).add(folderId));
-      const firstNote = notes.find((n) => n.folder_id === folderId);
+      handleExpandFolder(folderId);
+      const subtreeSet = new Set(getSubtreeFolderIds(folderId, folders));
+      const firstNote = notes.find((n) => subtreeSet.has(n.folder_id));
       if (firstNote) {
         setActiveNoteId(firstNote.id);
       } else {
         setSidebarOpen(true);
       }
     },
-    [notes]
+    [folders, notes, handleExpandFolder]
   );
 
   const displayedError =
@@ -802,6 +1528,8 @@ export default function DashboardPage() {
     examSession?.mode === 'note'
       ? notes.find((n) => n.id === examSession.noteId)?.exam_stats || null
       : null;
+
+  const trashCount = trashedFolders.length + trashedNotes.length;
 
   return (
     <>
@@ -823,22 +1551,42 @@ export default function DashboardPage() {
           todayDueCount: todaySummary.dueCount,
           onSelectToday: handleSelectToday,
           onToggleExpand: handleToggleExpand,
+          onExpandFolder: handleExpandFolder,
           onSelectNote: handleSelectNote,
           onCreateFolder: handleCreateFolder,
+          onCreateSubfolder: handleCreateSubfolder,
+          onCreateUnitsBatch: handleCreateUnitsBatch,
           onRenameFolder: handleRenameFolder,
-          onDeleteFolder: handleRequestDeleteFolder,
+          onRequestMoveFolder: (folder) =>
+            setMoveTargetState({ mode: 'folder', item: folder }),
+          onDeleteFolder: handleTrashFolder,
           onCreateNote: handleCreateNote,
           onRenameNote: handleRenameNote,
-          onDeleteNote: handleRequestDeleteNote,
+          onRequestMoveNote: (note) =>
+            setMoveTargetState({ mode: 'note', item: note }),
+          onDeleteNote: handleTrashNote,
           onStudyFolderFlashcards: handleStudyFolderFlashcards,
           onStartFolderExam: handleStartFolderExam,
           onScanNotes: handleOpenScanModal,
           creatingFolderRequest,
           onClearCreateFolderRequest: () => setCreatingFolderRequest(false),
+          selectionMode,
+          selectedFolderIds,
+          selectedNoteIds,
+          bulkBusy,
+          onToggleSelectionMode: handleToggleSelectionMode,
+          onToggleSelectFolder: handleToggleSelectFolder,
+          onToggleSelectNote: handleToggleSelectNote,
+          onCtrlSelectFolder: handleCtrlSelectFolder,
+          onCtrlSelectNote: handleCtrlSelectNote,
+          onBulkMove: () => setMoveTargetState({ mode: 'bulk', item: null }),
+          onBulkTrash: handleBulkTrash,
+          onCancelSelection: clearSelection,
+          trashCount,
+          onOpenTrash: () => setTrashModalOpen(true),
         }}
         topbarProps={{
           activeNote,
-          activeFolderName: activeFolder?.name,
           saveStatus,
           userId: user?.id,
           folders,
@@ -866,6 +1614,7 @@ export default function DashboardPage() {
             {activeNote ? (
               <EditorView
                 note={activeNote}
+                folderPath={activeFolderPath}
                 strictFolderMode={Boolean(strictPrefs?.[activeNote.folder_id])}
                 focusMode={effectiveFocusMode}
                 onToggleFocusMode={() => setFocusMode((prev) => !prev)}
@@ -878,6 +1627,11 @@ export default function DashboardPage() {
                 onQuickAddCard={() => setQuickAddCardOpen(true)}
                 onQuickAddQuestion={() => setQuickAddQuestionOpen(true)}
                 onManageCards={() => setManageCardsOpen(true)}
+                onOpenHistory={() => setHistoryModalOpen(true)}
+                onMoveNote={(note) =>
+                  setMoveTargetState({ mode: 'note', item: note })
+                }
+                onDeleteNote={handleTrashNote}
               />
             ) : (
               <TodayReviewView
@@ -909,13 +1663,78 @@ export default function DashboardPage() {
         onSelectBlank={handleOnboardingBlank}
       />
 
+      <TrashModal
+        isOpen={trashModalOpen}
+        onClose={() => setTrashModalOpen(false)}
+        activeFolders={folders}
+        trashedFolders={trashedFolders}
+        trashedNotes={trashedNotes}
+        suspendEsc={Boolean(confirmState)}
+        onRestoreFolder={handleRestoreFolderFromTrash}
+        onRestoreNote={handleRestoreNoteFromTrash}
+        onDeleteFolderForever={(folder) =>
+          setConfirmState({
+            type: 'permanentFolder',
+            item: folder,
+            title: t('confirm.permanentDeleteFolderTitle', { name: folder.name }),
+            message: t('confirm.permanentDeleteFolderMsg'),
+          })
+        }
+        onDeleteNoteForever={(note) =>
+          setConfirmState({
+            type: 'permanentNote',
+            item: note,
+            title: t('confirm.permanentDeleteNoteTitle', {
+              name: note.title || t('common.untitled'),
+            }),
+            message: t('confirm.permanentDeleteNoteMsg'),
+          })
+        }
+        onEmptyTrash={() =>
+          setConfirmState({
+            type: 'emptyTrash',
+            item: null,
+            title: t('confirm.emptyTrashTitle'),
+            message: t('confirm.emptyTrashMsg', {
+              folders: trashedFolders.length,
+              notes: trashedNotes.length,
+            }),
+          })
+        }
+      />
+
       <ConfirmModal
         isOpen={Boolean(confirmState)}
         title={confirmState?.title || ''}
         message={confirmState?.message || ''}
-        onConfirm={handleConfirmDelete}
+        confirmLabel={t('trash.deleteForeverBtn')}
+        onConfirm={handleConfirmPermanentDelete}
         onCancel={() => setConfirmState(null)}
       />
+
+      {moveTargetState && (
+        <MoveTargetModal
+          isOpen
+          mode={moveTargetState.mode}
+          item={moveTargetState.item}
+          bulkSelection={
+            moveTargetState.mode === 'bulk' ? normalizedBulkSelection : null
+          }
+          folders={folders}
+          onSelectTarget={handleConfirmMoveTarget}
+          onClose={() => setMoveTargetState(null)}
+        />
+      )}
+
+      {historyModalOpen && activeNote && (
+        <NoteHistoryModal
+          key={`history-${activeNote.id}-${historyModalOpen}`}
+          isOpen
+          onClose={() => setHistoryModalOpen(false)}
+          note={activeNote}
+          onRestoreSnapshot={handleRestoreHistorySnapshot}
+        />
+      )}
 
       {flashcardSession && (
         <FlashcardModal
@@ -972,11 +1791,14 @@ export default function DashboardPage() {
         folders.length > 0 &&
         !sidebarOpen &&
         !scanModalState &&
+        !trashModalOpen &&
+        !historyModalOpen &&
         !flashcardSession &&
         !examSession &&
         !manageCardsOpen &&
         !quickAddCardOpen &&
         !quickAddQuestionOpen &&
+        !moveTargetState &&
         !confirmState &&
         !showOnboarding && (
           <button

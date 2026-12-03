@@ -3,13 +3,17 @@ import { supabase } from '../lib/supabase';
 
 /**
  * Autoguardado con debounce (1000 ms) de los campos editables de la nota activa
- * (title, content, note_date). Fusiona cambios consecutivos de la misma nota y hace
- * flush si se cambia de nota o se desmonta el editor antes de que expire el temporizador.
+ * (title, content, note_date). Fusiona cambios consecutivos de la misma nota, cancela
+ * guardados si la nota se envía a la papelera y protege contra cierres con `beforeunload`.
  */
 export function useAutoSave({ note, onSaved, defaultTitle = 'Untitled', delay = 1000 }) {
   const [saveStatus, setSaveStatus] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'error'
+  const [hasUnsavedChanges, setHasUnsavedChanges] = useState(false);
+
   const timerRef = useRef(null);
   const pendingRef = useRef(null); // { noteId, fields: { title?, content?, note_date? } }
+  const inFlightCountRef = useRef(0);
+  const canceledNoteIdsRef = useRef(new Set());
   const onSavedRef = useRef(onSaved);
   const defaultTitleRef = useRef(defaultTitle);
 
@@ -18,40 +22,58 @@ export function useAutoSave({ note, onSaved, defaultTitle = 'Untitled', delay = 
     defaultTitleRef.current = defaultTitle;
   }, [onSaved, defaultTitle]);
 
-  const performSave = useCallback(async (payload) => {
-    if (!payload?.noteId) return;
-
-    setSaveStatus('saving');
-    try {
-      const update = { ...payload.fields, updated_at: new Date().toISOString() };
-      if ('title' in update) {
-        update.title = (update.title || '').trim() || defaultTitleRef.current;
-      }
-      if ('note_date' in update && !update.note_date) {
-        update.note_date = null;
-      }
-
-      const { data, error } = await supabase
-        .from('notes')
-        .update(update)
-        .eq('id', payload.noteId)
-        .select('id, updated_at')
-        .single();
-
-      if (error) throw error;
-
-      // Solo marcamos como guardado si no hay otra edición más reciente en cola para la misma nota
-      if (!pendingRef.current || pendingRef.current.noteId !== payload.noteId) {
-        setSaveStatus('saved');
-        if (onSavedRef.current && data) {
-          onSavedRef.current(data);
-        }
-      }
-    } catch (err) {
-      console.error('Error en autoguardado:', err);
-      setSaveStatus('error');
-    }
+  const syncDirtyFlag = useCallback(() => {
+    setHasUnsavedChanges(
+      Boolean(pendingRef.current) || inFlightCountRef.current > 0
+    );
   }, []);
+
+  const performSave = useCallback(
+    async (payload) => {
+      if (!payload?.noteId) return;
+      if (canceledNoteIdsRef.current.has(payload.noteId)) return;
+
+      inFlightCountRef.current += 1;
+      syncDirtyFlag();
+      setSaveStatus('saving');
+
+      try {
+        const update = { ...payload.fields, updated_at: new Date().toISOString() };
+        if ('title' in update) {
+          update.title = (update.title || '').trim() || defaultTitleRef.current;
+        }
+        if ('note_date' in update && !update.note_date) {
+          update.note_date = null;
+        }
+
+        const { data, error } = await supabase
+          .from('notes')
+          .update(update)
+          .eq('id', payload.noteId)
+          .is('deleted_at', null)
+          .select('id, updated_at')
+          .maybeSingle();
+
+        if (error) throw error;
+        if (canceledNoteIdsRef.current.has(payload.noteId)) return;
+
+        // Solo marcamos como guardado si no hay otra edición más reciente en cola para la misma nota
+        if (!pendingRef.current || pendingRef.current.noteId !== payload.noteId) {
+          setSaveStatus('saved');
+          if (onSavedRef.current && data) {
+            onSavedRef.current(data, payload.fields);
+          }
+        }
+      } catch (err) {
+        console.error('Error en autoguardado:', err);
+        setSaveStatus('error');
+      } finally {
+        inFlightCountRef.current = Math.max(0, inFlightCountRef.current - 1);
+        syncDirtyFlag();
+      }
+    },
+    [syncDirtyFlag]
+  );
 
   const flushPending = useCallback(() => {
     if (timerRef.current) {
@@ -61,9 +83,63 @@ export function useAutoSave({ note, onSaved, defaultTitle = 'Untitled', delay = 
     if (pendingRef.current) {
       const toSave = pendingRef.current;
       pendingRef.current = null;
+      syncDirtyFlag();
       performSave(toSave);
     }
-  }, [performSave]);
+  }, [performSave, syncDirtyFlag]);
+
+  /**
+   * Cancela cualquier cambio pendiente para evitar autoguardados sobre apuntes enviados a la papelera.
+   */
+  const cancelPending = useCallback(
+    (noteIdsOrNull = null) => {
+      const idSet =
+        noteIdsOrNull === null
+          ? null
+          : noteIdsOrNull instanceof Set
+            ? noteIdsOrNull
+            : new Set(Array.isArray(noteIdsOrNull) ? noteIdsOrNull : [noteIdsOrNull]);
+
+      if (idSet) {
+        for (const id of idSet) {
+          if (id) canceledNoteIdsRef.current.add(id);
+        }
+      }
+
+      if (
+        pendingRef.current &&
+        (idSet === null || idSet.has(pendingRef.current.noteId))
+      ) {
+        if (timerRef.current) {
+          clearTimeout(timerRef.current);
+          timerRef.current = null;
+        }
+        pendingRef.current = null;
+        setSaveStatus('idle');
+      }
+      syncDirtyFlag();
+    },
+    [syncDirtyFlag]
+  );
+
+  // Protección antes de cerrar o recargar la pestaña si quedan cambios sin enviar
+  useEffect(() => {
+    const handleBeforeUnload = (e) => {
+      if (pendingRef.current || inFlightCountRef.current > 0) {
+        e.preventDefault();
+        e.returnValue = '';
+      }
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, []);
+
+  // Si se abre/restaura un apunte, limpiar su marca de cancelación previa
+  useEffect(() => {
+    if (note?.id) {
+      canceledNoteIdsRef.current.delete(note.id);
+    }
+  }, [note?.id]);
 
   // Al cambiar de nota, vaciamos cambios pendientes de la anterior y reiniciamos el indicador
   const prevNoteIdRef = useRef(note?.id);
@@ -93,6 +169,7 @@ export function useAutoSave({ note, onSaved, defaultTitle = 'Untitled', delay = 
   const scheduleSave = useCallback(
     (noteId, fields) => {
       if (!noteId || !fields) return;
+      canceledNoteIdsRef.current.delete(noteId);
 
       // Si había cambios pendientes de OTRA nota, se guardan ya
       if (pendingRef.current && pendingRef.current.noteId !== noteId) {
@@ -103,6 +180,7 @@ export function useAutoSave({ note, onSaved, defaultTitle = 'Untitled', delay = 
         noteId,
         fields: { ...(pendingRef.current?.fields || {}), ...fields },
       };
+      syncDirtyFlag();
       setSaveStatus('saving');
 
       if (timerRef.current) {
@@ -113,17 +191,20 @@ export function useAutoSave({ note, onSaved, defaultTitle = 'Untitled', delay = 
         const toSave = pendingRef.current;
         pendingRef.current = null;
         timerRef.current = null;
+        syncDirtyFlag();
         if (toSave) {
           performSave(toSave);
         }
       }, delay);
     },
-    [delay, performSave, flushPending]
+    [delay, performSave, flushPending, syncDirtyFlag]
   );
 
   return {
     saveStatus,
+    hasUnsavedChanges,
     scheduleSave,
     flushPending,
+    cancelPending,
   };
 }

@@ -1,8 +1,8 @@
 import {
   CalendarCheck2,
-  Camera,
   Check,
   CheckCircle2,
+  ClipboardPaste,
   Clock,
   FilePlus,
   Folder,
@@ -14,6 +14,59 @@ import {
 import { useLanguage } from '../../hooks/useLanguage';
 import { toDateInputValue } from '../../utils/dates';
 import { getWeeklyConsistency } from '../../utils/srs';
+
+function SubjectSummaryCard({
+  item,
+  onOpenFirstFolderNote,
+  onStudyFolder,
+  t,
+}) {
+  const { folder, childrenCount, noteCount, totalCards, dueCount } = item;
+  return (
+    <div className="flex items-center justify-between gap-3 rounded-xl border border-neutral-200/90 bg-white px-4 py-3 transition-colors hover:border-neutral-300 dark:border-[#272B36] dark:bg-[#181B22] dark:hover:border-[#363C4D]">
+      <button
+        type="button"
+        onClick={() => onOpenFirstFolderNote?.(folder.id)}
+        className="flex min-w-0 flex-1 items-center gap-3 text-left"
+      >
+        <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-neutral-100 text-base dark:bg-[#111318]">
+          {folder.icon || (
+            <Folder className="h-4 w-4 text-neutral-500 dark:text-neutral-400" />
+          )}
+        </span>
+        <div className="min-w-0">
+          <p className="truncate text-sm font-medium text-neutral-900 dark:text-[#E4E4E7]">
+            {folder.name}
+          </p>
+          <p className="truncate text-[11px] text-neutral-500 dark:text-neutral-400">
+            {childrenCount > 0
+              ? `${t('today.unitsCount', { count: childrenCount })} · `
+              : ''}
+            {t('today.notesCount', { count: noteCount })} ·{' '}
+            {t('today.cardsCount', { count: totalCards })}
+          </p>
+        </div>
+      </button>
+
+      <div className="flex shrink-0 items-center gap-2">
+        {dueCount > 0 ? (
+          <button
+            type="button"
+            onClick={() => onStudyFolder?.(item)}
+            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-600 hover:text-white dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-600 dark:hover:text-white"
+          >
+            <span>{t('today.subjectDue', { count: dueCount })}</span>
+          </button>
+        ) : totalCards > 0 ? (
+          <span className="inline-flex items-center gap-1 rounded-lg bg-neutral-100 px-2 py-1 text-[11px] font-medium text-neutral-500 dark:bg-[#111318] dark:text-neutral-400">
+            <Check className="h-3 w-3 text-emerald-500" />
+            <span>{t('today.subjectUpToDate')}</span>
+          </span>
+        ) : null}
+      </div>
+    </div>
+  );
+}
 
 export default function TodayReviewView({
   summary,
@@ -35,6 +88,11 @@ export default function TodayReviewView({
   const nextUpcomingFormatted = summary.nextUpcomingReview
     ? formatDate(summary.nextUpcomingReview, 'long')
     : null;
+
+  const courseGroups = summary.courseGroups || [];
+  const standaloneSubjects = summary.standaloneSubjects || [];
+  const hasAnySubjects =
+    courseGroups.length > 0 || standaloneSubjects.length > 0;
 
   return (
     <div className="h-full overflow-y-auto bg-white dark:bg-[#111318]">
@@ -136,7 +194,7 @@ export default function TodayReviewView({
                       onClick={onScanNotes}
                       className="inline-flex items-center gap-1.5 rounded-xl bg-neutral-900 px-3.5 py-2 text-xs font-semibold text-white transition-colors hover:bg-neutral-800 dark:bg-[#E4E4E7] dark:text-[#111318] dark:hover:bg-white"
                     >
-                      <Camera className="h-3.5 w-3.5" />
+                      <ClipboardPaste className="h-3.5 w-3.5" />
                       <span>{t('today.scanAction')}</span>
                     </button>
                   )}
@@ -217,65 +275,75 @@ export default function TodayReviewView({
           </div>
         </section>
 
-        {/* Resumen compacto por asignatura */}
-        <section className="space-y-3">
+        {/* Resumen jerárquico por curso y asignatura */}
+        <section className="space-y-4">
           <h2 className="text-xs font-semibold tracking-wider text-neutral-400 uppercase dark:text-neutral-500">
             {t('today.subjectsTitle')}
           </h2>
 
-          {summary.folderSummaries.length === 0 ? (
+          {!hasAnySubjects ? (
             <div className="rounded-xl border border-dashed border-neutral-200 px-4 py-6 text-center text-xs text-neutral-500 dark:border-[#272B36] dark:text-neutral-400">
               {t('today.noSubjects')}
             </div>
           ) : (
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-              {summary.folderSummaries.map((item) => {
-                const { folder, noteCount, totalCards, dueCount } = item;
-                return (
-                  <div
-                    key={folder.id}
-                    className="flex items-center justify-between gap-3 rounded-xl border border-neutral-200/90 bg-white px-4 py-3 transition-colors hover:border-neutral-300 dark:border-[#272B36] dark:bg-[#181B22] dark:hover:border-[#363C4D]"
-                  >
-                    <button
-                      type="button"
-                      onClick={() => onOpenFirstFolderNote?.(folder.id)}
-                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                    >
-                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-neutral-100 text-base dark:bg-[#111318]">
-                        {folder.icon || (
-                          <Folder className="h-4 w-4 text-neutral-500 dark:text-neutral-400" />
-                        )}
+            <div className="space-y-5">
+              {courseGroups.map((courseItem) => (
+                <div key={courseItem.folder.id} className="space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-neutral-200/80 bg-[#fbfbfa] px-3.5 py-2.5 dark:border-[#272B36] dark:bg-[#151820]">
+                    <div className="flex items-center gap-2.5">
+                      <span className="text-base leading-none" aria-hidden="true">
+                        {courseItem.folder.icon || '📁'}
                       </span>
-                      <div className="min-w-0">
-                        <p className="truncate text-sm font-medium text-neutral-900 dark:text-[#E4E4E7]">
-                          {folder.name}
+                      <div>
+                        <p className="text-xs font-semibold text-neutral-900 dark:text-[#E4E4E7]">
+                          {courseItem.folder.name}
                         </p>
-                        <p className="truncate text-[11px] text-neutral-500 dark:text-neutral-400">
-                          {t('today.notesCount', { count: noteCount })} ·{' '}
-                          {t('today.cardsCount', { count: totalCards })}
+                        <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
+                          {t('today.notesCount', { count: courseItem.noteCount })} ·{' '}
+                          {t('today.cardsCount', { count: courseItem.totalCards })}
                         </p>
                       </div>
-                    </button>
-
-                    <div className="flex shrink-0 items-center gap-2">
-                      {dueCount > 0 ? (
-                        <button
-                          type="button"
-                          onClick={() => onStudyFolder?.(item)}
-                          className="inline-flex items-center gap-1 rounded-lg bg-emerald-600/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-600 hover:text-white dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-600 dark:hover:text-white"
-                        >
-                          <span>{t('today.subjectDue', { count: dueCount })}</span>
-                        </button>
-                      ) : totalCards > 0 ? (
-                        <span className="inline-flex items-center gap-1 rounded-lg bg-neutral-100 px-2 py-1 text-[11px] font-medium text-neutral-500 dark:bg-[#111318] dark:text-neutral-400">
-                          <Check className="h-3 w-3 text-emerald-500" />
-                          <span>{t('today.subjectUpToDate')}</span>
-                        </span>
-                      ) : null}
                     </div>
+
+                    {courseItem.dueCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => onStudyFolder?.(courseItem)}
+                        className="inline-flex items-center gap-1 rounded-lg bg-emerald-600/10 px-2.5 py-1 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-600 hover:text-white dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-600 dark:hover:text-white"
+                      >
+                        <Play className="h-3 w-3" />
+                        <span>{t('today.subjectDue', { count: courseItem.dueCount })}</span>
+                      </button>
+                    )}
                   </div>
-                );
-              })}
+
+                  <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                    {courseItem.subjects.map((subjItem) => (
+                      <SubjectSummaryCard
+                        key={subjItem.folder.id}
+                        item={subjItem}
+                        onOpenFirstFolderNote={onOpenFirstFolderNote}
+                        onStudyFolder={onStudyFolder}
+                        t={t}
+                      />
+                    ))}
+                  </div>
+                </div>
+              ))}
+
+              {standaloneSubjects.length > 0 && (
+                <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                  {standaloneSubjects.map((item) => (
+                    <SubjectSummaryCard
+                      key={item.folder.id}
+                      item={item}
+                      onOpenFirstFolderNote={onOpenFirstFolderNote}
+                      onStudyFolder={onStudyFolder}
+                      t={t}
+                    />
+                  ))}
+                </div>
+              )}
             </div>
           )}
         </section>

@@ -33,6 +33,7 @@ import {
 } from '../../utils/parseFlashcards';
 import { hasExamSection, parseExamFromContent } from '../../utils/parseExam';
 import { getExamQuestionsForNote } from '../../utils/generateAutoExam';
+import { flattenFolderTree } from '../../utils/folderTree';
 
 const MAX_PHOTOS = 5;
 
@@ -46,11 +47,15 @@ export default function ScanNotesModal({
 }) {
   const { t, lang } = useLanguage();
 
+  const folderOptions = useMemo(() => flattenFolderTree(folders), [folders]);
+
   // Pestaña principal por defecto: Pegar texto (recomendado para cuadernos)
   const [sourceTab, setSourceTab] = useState('paste'); // 'paste' | 'photos'
   const [photos, setPhotos] = useState([]);
   const [pastedText, setPastedText] = useState('');
-  const [folderId, setFolderId] = useState(defaultFolderId || folders[0]?.id || '');
+  const [folderId, setFolderId] = useState(
+    defaultFolderId || folderOptions[0]?.id || folders[0]?.id || ''
+  );
   const [noteTitle, setNoteTitle] = useState('');
   const [noteDate, setNoteDate] = useState(() => toDateInputValue());
   const [ocrLangPref, setOcrLangPref] = useState('app'); // 'app' | 'es' | 'en'
@@ -545,12 +550,11 @@ export default function ScanNotesModal({
                     name="scanFolder"
                     value={folderId}
                     onChange={(e) => setFolderId(e.target.value)}
-                    className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-900 focus:border-neutral-400 focus:bg-white focus:outline-none dark:border-neutral-700 dark:bg-neutral-900 dark:text-neutral-100"
+                    className="w-full rounded-lg border border-neutral-200 bg-neutral-50 px-3 py-2 text-xs text-neutral-900 focus:border-neutral-400 focus:bg-white focus:outline-none dark:border-[#2E3442] dark:bg-[#111318] dark:text-[#E4E4E7]"
                   >
-                    {folders.map((f) => (
+                    {folderOptions.map((f) => (
                       <option key={f.id} value={f.id}>
-                        {f.icon ? `${f.icon} ` : ''}
-                        {f.name}
+                        {f.pathLabel || (f.icon ? `${f.icon} ${f.name}` : f.name)}
                       </option>
                     ))}
                   </select>

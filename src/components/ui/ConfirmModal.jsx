@@ -1,4 +1,5 @@
-import { AlertTriangle, Sparkles, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { AlertTriangle, Loader2, Sparkles, X } from 'lucide-react';
 import { useLanguage } from '../../hooks/useLanguage';
 
 export default function ConfirmModal({
@@ -11,14 +12,35 @@ export default function ConfirmModal({
   onCancel,
 }) {
   const { t } = useLanguage();
+  const [submitting, setSubmitting] = useState(false);
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleEsc = (e) => {
+      if (e.key === 'Escape' && !submitting) onCancel();
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [isOpen, submitting, onCancel]);
+
   if (!isOpen) return null;
 
   const isPrimary = variant === 'primary';
 
+  const handleConfirm = async () => {
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      await onConfirm?.();
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B0D12]/60 p-4 backdrop-blur-[1px]"
-      onClick={onCancel}
+      className="fixed inset-0 z-[60] flex items-center justify-center bg-[#0B0D12]/60 p-4 backdrop-blur-[1px]"
+      onClick={() => !submitting && onCancel()}
     >
       <div
         className="w-full max-w-sm rounded-xl border border-neutral-200 bg-white p-5 shadow-lg dark:border-[#272B36] dark:bg-[#181B22]"
@@ -45,9 +67,10 @@ export default function ConfirmModal({
           </div>
           <button
             type="button"
+            disabled={submitting}
             onClick={onCancel}
             aria-label={t('common.close')}
-            className="rounded-md p-1 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-600 dark:hover:bg-neutral-800 dark:hover:text-neutral-300"
+            className="rounded-md p-1 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-600 disabled:opacity-50 dark:hover:bg-neutral-800 dark:hover:text-neutral-300"
           >
             <X className="h-4 w-4" />
           </button>
@@ -60,21 +83,24 @@ export default function ConfirmModal({
         <div className="mt-5 flex justify-end gap-2">
           <button
             type="button"
+            disabled={submitting}
             onClick={onCancel}
-            className="rounded-lg border border-neutral-200 px-3 py-1.5 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-100 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
+            className="rounded-lg border border-neutral-200 px-3 py-1.5 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-100 disabled:opacity-50 dark:border-neutral-700 dark:text-neutral-300 dark:hover:bg-neutral-800"
           >
             {t('common.cancel')}
           </button>
           <button
             type="button"
-            onClick={onConfirm}
-            className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+            disabled={submitting}
+            onClick={handleConfirm}
+            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition-colors disabled:opacity-60 ${
               isPrimary
                 ? 'bg-neutral-900 text-white hover:bg-neutral-800 dark:bg-neutral-100 dark:text-neutral-900 dark:hover:bg-neutral-200'
                 : 'bg-red-600 text-white hover:bg-red-700'
             }`}
           >
-            {confirmLabel || t('common.delete')}
+            {submitting && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+            <span>{confirmLabel || t('common.delete')}</span>
           </button>
         </div>
       </div>

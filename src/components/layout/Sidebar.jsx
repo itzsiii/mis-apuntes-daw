@@ -2,16 +2,40 @@ import { useEffect, useRef, useState } from 'react';
 import {
   BookOpen,
   CalendarCheck2,
-  Camera,
+  CheckSquare,
   ChevronsLeft,
+  ClipboardPaste,
+  FolderInput,
   FolderPlus,
   Loader2,
   LogOut,
   Plus,
+  Trash2,
   X,
 } from 'lucide-react';
 import FolderList from '../folders/FolderList';
 import { useLanguage } from '../../hooks/useLanguage';
+
+const SIDEBAR_WIDTH_STORAGE_KEY = 'studynotes-sidebar-width';
+const MIN_SIDEBAR_WIDTH = 240;
+const MAX_SIDEBAR_WIDTH = 420;
+const DEFAULT_SIDEBAR_WIDTH = 288;
+
+function clampSidebarWidth(w) {
+  const num = Number(w);
+  if (!Number.isFinite(num)) return DEFAULT_SIDEBAR_WIDTH;
+  return Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, Math.round(num)));
+}
+
+function loadSidebarWidth() {
+  if (typeof window === 'undefined') return DEFAULT_SIDEBAR_WIDTH;
+  try {
+    const saved = window.localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY);
+    return saved ? clampSidebarWidth(saved) : DEFAULT_SIDEBAR_WIDTH;
+  } catch {
+    return DEFAULT_SIDEBAR_WIDTH;
+  }
+}
 
 export default function Sidebar({
   isOpen,
@@ -30,24 +54,51 @@ export default function Sidebar({
   todayDueCount = 0,
   onSelectToday,
   onToggleExpand,
+  onExpandFolder,
   onSelectNote,
   onCreateFolder,
+  onCreateSubfolder,
+  onCreateUnitsBatch,
   onRenameFolder,
   onDeleteFolder,
+  onRequestMoveFolder,
   onCreateNote,
   onRenameNote,
   onDeleteNote,
+  onRequestMoveNote,
   onStudyFolderFlashcards,
   onStartFolderExam,
   onScanNotes,
   creatingFolderRequest,
   onClearCreateFolderRequest,
+  selectionMode = false,
+  selectedFolderIds = null,
+  selectedNoteIds = null,
+  bulkBusy = false,
+  onToggleSelectionMode,
+  onToggleSelectFolder,
+  onToggleSelectNote,
+  onCtrlSelectFolder,
+  onCtrlSelectNote,
+  onBulkMove,
+  onBulkTrash,
+  onCancelSelection,
+  trashCount = 0,
+  onOpenTrash,
 }) {
   const { t } = useLanguage();
   const [addingFolder, setAddingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [submittingFolder, setSubmittingFolder] = useState(false);
+  const [sidebarWidth, setSidebarWidth] = useState(loadSidebarWidth);
+  const [isResizing, setIsResizing] = useState(false);
+
   const folderInputRef = useRef(null);
+  const latestWidthRef = useRef(sidebarWidth);
+
+  useEffect(() => {
+    latestWidthRef.current = sidebarWidth;
+  }, [sidebarWidth]);
 
   useEffect(() => {
     if (creatingFolderRequest) {
@@ -61,6 +112,42 @@ export default function Sidebar({
       folderInputRef.current?.focus();
     }
   }, [addingFolder]);
+
+  // Redimensionado por arrastre en escritorio (240px - 420px)
+  const handleStartResize = (e) => {
+    if (isMobile || !isOpen) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = latestWidthRef.current;
+    setIsResizing(true);
+    document.body.style.userSelect = 'none';
+    document.body.style.cursor = 'col-resize';
+
+    const handleMouseMove = (moveEvent) => {
+      const next = clampSidebarWidth(startWidth + (moveEvent.clientX - startX));
+      latestWidthRef.current = next;
+      setSidebarWidth(next);
+    };
+
+    const handleMouseUp = () => {
+      setIsResizing(false);
+      document.body.style.userSelect = '';
+      document.body.style.cursor = '';
+      try {
+        window.localStorage.setItem(
+          SIDEBAR_WIDTH_STORAGE_KEY,
+          String(latestWidthRef.current)
+        );
+      } catch {
+        // Ignorar errores de almacenamiento
+      }
+      window.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('mouseup', handleMouseUp);
+    };
+
+    window.addEventListener('mousemove', handleMouseMove);
+    window.addEventListener('mouseup', handleMouseUp);
+  };
 
   const handleCreateFolderSubmit = async (e) => {
     e.preventDefault();
@@ -77,8 +164,16 @@ export default function Sidebar({
     }
   };
 
+  const selectedCount =
+    (selectedFolderIds?.size || 0) + (selectedNoteIds?.size || 0);
+  const todayBadgeText = todayDueCount > 99 ? '99+' : String(todayDueCount);
+
   const sidebarContent = (
-    <aside className="flex h-full w-72 shrink-0 flex-col border-r border-neutral-200 bg-[#f7f7f5] dark:border-[#262A35] dark:bg-[#181B22]">
+    <aside
+      className={`relative flex h-full shrink-0 flex-col border-r border-neutral-200 bg-[#f7f7f5] dark:border-[#262A35] dark:bg-[#181B22] ${
+        isMobile ? 'w-72' : 'w-full'
+      }`}
+    >
       {/* Cabecera */}
       <div className="flex h-13 shrink-0 items-center justify-between border-b border-neutral-200/80 px-3.5 dark:border-[#262A35]">
         <div className="flex items-center gap-2 overflow-hidden">
@@ -101,7 +196,7 @@ export default function Sidebar({
         </button>
       </div>
 
-      {/* Acciones rápidas: Hoy + Escanear */}
+      {/* Acciones rápidas: Hoy + Importar / Pegar */}
       <div className="px-3 pt-3 pb-2">
         <button
           type="button"
@@ -118,13 +213,14 @@ export default function Sidebar({
           </span>
           {todayDueCount > 0 && (
             <span
+              title={t('sidebar.todayBadgeTitle', { count: todayDueCount })}
               className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold ${
                 isTodayView
                   ? 'bg-emerald-500 text-white dark:bg-emerald-500 dark:text-[#111318]'
                   : 'bg-emerald-100 text-emerald-800 dark:bg-emerald-950/70 dark:text-emerald-300'
               }`}
             >
-              {todayDueCount}
+              {todayBadgeText}
             </span>
           )}
         </button>
@@ -134,7 +230,7 @@ export default function Sidebar({
           onClick={() => onScanNotes?.(null)}
           className="mb-3 flex w-full items-center justify-center gap-2 rounded-lg border border-dashed border-neutral-300 bg-white/60 px-3 py-2 text-xs font-medium text-neutral-700 transition-colors hover:border-neutral-400 hover:bg-white dark:border-[#2E3442] dark:bg-[#111318] dark:text-[#E4E4E7] dark:hover:border-slate-500 dark:hover:bg-[#151820]"
         >
-          <Camera className="h-3.5 w-3.5" />
+          <ClipboardPaste className="h-3.5 w-3.5" />
           <span>{t('sidebar.scan')}</span>
         </button>
 
@@ -142,15 +238,42 @@ export default function Sidebar({
           <span className="text-[11px] font-semibold tracking-wider text-neutral-400 uppercase dark:text-neutral-500">
             {t('sidebar.modules')}
           </span>
-          <button
-            type="button"
-            onClick={() => setAddingFolder((prev) => !prev)}
-            title={t('sidebar.newFolderTitle')}
-            className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-neutral-600 transition-colors hover:bg-neutral-200/70 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-[#222733] dark:hover:text-[#E4E4E7]"
-          >
-            <FolderPlus className="h-3.5 w-3.5" />
-            <span>{t('sidebar.newFolder')}</span>
-          </button>
+          <div className="flex items-center gap-1">
+            {onToggleSelectionMode && (
+              <button
+                type="button"
+                onClick={onToggleSelectionMode}
+                title={
+                  selectionMode
+                    ? t('sidebar.selectModeExit')
+                    : t('sidebar.selectMode')
+                }
+                aria-label={
+                  selectionMode
+                    ? t('sidebar.selectModeExit')
+                    : t('sidebar.selectMode')
+                }
+                aria-pressed={selectionMode}
+                className={`rounded-md p-1 transition-colors ${
+                  selectionMode
+                    ? 'bg-blue-600 text-white dark:bg-blue-500'
+                    : 'text-neutral-500 hover:bg-neutral-200/70 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-[#222733] dark:hover:text-[#E4E4E7]'
+                }`}
+              >
+                <CheckSquare className="h-3.5 w-3.5" />
+              </button>
+            )}
+            <button
+              type="button"
+              disabled={submittingFolder}
+              onClick={() => setAddingFolder((prev) => !prev)}
+              title={t('sidebar.newFolderTitle')}
+              className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] font-medium text-neutral-600 transition-colors hover:bg-neutral-200/70 hover:text-neutral-900 disabled:opacity-50 dark:text-neutral-400 dark:hover:bg-[#222733] dark:hover:text-[#E4E4E7]"
+            >
+              <FolderPlus className="h-3.5 w-3.5" />
+              <span>{t('sidebar.newFolder')}</span>
+            </button>
+          </div>
         </div>
 
         {addingFolder && (
@@ -188,7 +311,7 @@ export default function Sidebar({
       </div>
 
       {/* Lista de carpetas y apuntes */}
-      <nav className="flex-1 overflow-y-auto px-2.5 pb-4">
+      <nav className="flex-1 overflow-y-auto px-2 pb-4">
         {loading ? (
           <div className="flex items-center justify-center gap-2 py-8 text-xs text-neutral-400">
             <Loader2 className="h-4 w-4 animate-spin" />
@@ -200,14 +323,27 @@ export default function Sidebar({
             notes={notes}
             expandedFolders={expandedFolders}
             activeNoteId={activeNoteId}
+            isMobile={isMobile}
+            selectionMode={selectionMode}
+            selectedFolderIds={selectedFolderIds}
+            selectedNoteIds={selectedNoteIds}
+            onToggleSelectFolder={onToggleSelectFolder}
+            onToggleSelectNote={onToggleSelectNote}
+            onCtrlSelectFolder={onCtrlSelectFolder}
+            onCtrlSelectNote={onCtrlSelectNote}
             strictPrefs={strictPrefs}
             onToggleStrictMode={onToggleStrictMode}
             onToggleExpand={onToggleExpand}
+            onExpandFolder={onExpandFolder}
             onSelectNote={onSelectNote}
             onCreateNote={onCreateNote}
+            onCreateSubfolder={onCreateSubfolder}
+            onCreateUnitsBatch={onCreateUnitsBatch}
             onRenameFolder={onRenameFolder}
+            onRequestMoveFolder={onRequestMoveFolder}
             onDeleteFolder={onDeleteFolder}
             onRenameNote={onRenameNote}
+            onRequestMoveNote={onRequestMoveNote}
             onDeleteNote={onDeleteNote}
             onStudyFolderFlashcards={(folder) => {
               onStudyFolderFlashcards?.(folder);
@@ -225,8 +361,73 @@ export default function Sidebar({
         )}
       </nav>
 
-      {/* Pie con usuario y botón cerrar sesión */}
-      <div className="shrink-0 border-t border-neutral-200/80 p-3 dark:border-[#262A35]">
+      {/* Barra contextual de acciones en lote */}
+      {selectionMode && (
+        <div className="shrink-0 border-t border-blue-200/80 bg-blue-50/75 px-3 py-2 dark:border-blue-900/50 dark:bg-[#141C2B]">
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <span className="font-semibold text-blue-900 dark:text-blue-200">
+              {t('bulk.selectedCount', { count: selectedCount })}
+            </span>
+            <button
+              type="button"
+              disabled={bulkBusy}
+              onClick={onCancelSelection}
+              className="rounded px-1.5 py-0.5 text-[11px] font-medium text-neutral-600 hover:bg-white/70 disabled:opacity-50 dark:text-neutral-300 dark:hover:bg-[#222733]"
+            >
+              {t('bulk.cancel')}
+            </button>
+          </div>
+          <div className="mt-1.5 grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              disabled={selectedCount === 0 || bulkBusy}
+              onClick={onBulkMove}
+              className="inline-flex items-center justify-center gap-1 rounded-lg border border-neutral-200 bg-white px-2.5 py-1.5 text-xs font-medium text-neutral-800 transition-colors hover:bg-neutral-50 disabled:cursor-not-allowed disabled:opacity-50 dark:border-[#2E3442] dark:bg-[#181B22] dark:text-[#E4E4E7] dark:hover:bg-[#222733]"
+            >
+              {bulkBusy ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <FolderInput className="h-3.5 w-3.5" />
+              )}
+              <span>{t('bulk.move')}</span>
+            </button>
+            <button
+              type="button"
+              disabled={selectedCount === 0 || bulkBusy}
+              onClick={onBulkTrash}
+              className="inline-flex items-center justify-center gap-1 rounded-lg border border-red-200 bg-red-50 px-2.5 py-1.5 text-xs font-medium text-red-700 transition-colors hover:bg-red-100 disabled:cursor-not-allowed disabled:opacity-50 dark:border-red-900/50 dark:bg-red-950/50 dark:text-red-300 dark:hover:bg-red-950/80"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>{t('bulk.trash')}</span>
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Pie con Papelera + Sesión de usuario */}
+      <div className="shrink-0 space-y-2 border-t border-neutral-200/80 p-3 dark:border-[#262A35]">
+        {onOpenTrash && (
+          <button
+            type="button"
+            onClick={() => {
+              onOpenTrash();
+              if (isMobile) onClose?.();
+            }}
+            aria-label={t('sidebar.trashAria', { count: trashCount })}
+            className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-200/60 hover:text-neutral-900 dark:text-neutral-400 dark:hover:bg-[#222733] dark:hover:text-[#E4E4E7]"
+          >
+            <span className="flex items-center gap-2">
+              <Trash2 className="h-3.5 w-3.5" />
+              <span>{t('sidebar.trash')}</span>
+            </span>
+            {trashCount > 0 && (
+              <span className="rounded-full bg-neutral-200/80 px-1.5 py-0.5 text-[10px] font-semibold text-neutral-700 dark:bg-[#262A35] dark:text-neutral-300">
+                {trashCount > 99 ? '99+' : trashCount}
+              </span>
+            )}
+          </button>
+        )}
+
         <div className="flex items-center justify-between gap-2 rounded-lg bg-neutral-200/50 px-2.5 py-2 dark:bg-[#111318]">
           <div className="min-w-0">
             <p className="truncate text-xs font-medium text-neutral-800 dark:text-[#E4E4E7]">
@@ -248,6 +449,22 @@ export default function Sidebar({
           </button>
         </div>
       </div>
+
+      {/* Borde arrastrable para ajustar ancho en escritorio */}
+      {isOpen && !isMobile && (
+        <div
+          role="separator"
+          aria-orientation="vertical"
+          aria-label={t('sidebar.resizeHandle')}
+          title={t('sidebar.resizeHandle')}
+          onMouseDown={handleStartResize}
+          className={`absolute top-0 right-0 z-20 hidden h-full w-1.5 cursor-col-resize transition-colors lg:block ${
+            isResizing
+              ? 'bg-blue-500/60'
+              : 'hover:bg-neutral-300/80 dark:hover:bg-[#3A4154]'
+          }`}
+        />
+      )}
     </aside>
   );
 
@@ -275,13 +492,14 @@ export default function Sidebar({
     );
   }
 
-  // Versión escritorio: colapsable con transición
+  // Versión escritorio: colapsable con transición (desactivada mientras se arrastra)
   return (
     <div
       aria-hidden={!isOpen}
       inert={!isOpen}
-      className={`hidden h-full shrink-0 overflow-hidden transition-[width] duration-200 ease-out lg:block ${
-        isOpen ? 'w-72' : 'w-0'
+      style={{ width: isOpen ? `${sidebarWidth}px` : '0px' }}
+      className={`hidden h-full shrink-0 overflow-hidden lg:block ${
+        isResizing ? '' : 'transition-[width] duration-200 ease-out'
       }`}
     >
       {sidebarContent}

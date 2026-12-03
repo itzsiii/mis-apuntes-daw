@@ -9,7 +9,6 @@ export default function Topbar({
   sidebarOpen,
   onToggleSidebar,
   activeNote,
-  activeFolderName,
   saveStatus,
   userId,
   folders,
@@ -20,8 +19,8 @@ export default function Topbar({
 
   return (
     <header className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-neutral-200 bg-white px-3 sm:px-4 dark:border-[#262A35] dark:bg-[#181B22]">
-      {/* Izquierda: botón sidebar + breadcrumb */}
-      <div className="flex min-w-0 items-center gap-2">
+      {/* Izquierda: botón sidebar */}
+      <div className="flex shrink-0 items-center">
         <button
           type="button"
           onClick={onToggleSidebar}
@@ -32,20 +31,6 @@ export default function Topbar({
           <Menu className="h-4 w-4 lg:hidden" />
           <PanelLeft className="hidden h-4 w-4 lg:block" />
         </button>
-
-        {activeNote && (
-          <div className="hidden min-w-0 items-center gap-1.5 text-xs text-neutral-500 xl:flex dark:text-neutral-400">
-            {activeFolderName && (
-              <>
-                <span className="max-w-[140px] truncate">{activeFolderName}</span>
-                <span className="text-neutral-300 dark:text-neutral-700">/</span>
-              </>
-            )}
-            <span className="max-w-[200px] truncate font-medium text-neutral-800 dark:text-neutral-200">
-              {activeNote.title || t('common.untitled')}
-            </span>
-          </div>
-        )}
       </div>
 
       {/* Derecha: buscador, indicador guardado, idioma y tema */}

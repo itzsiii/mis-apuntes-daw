@@ -6,7 +6,6 @@ import rehypeKatex from 'rehype-katex';
 import rehypeHighlight from 'rehype-highlight';
 import {
   ClipboardCheck,
-  Code2,
   Eye,
   EyeOff,
   Layers,
@@ -75,6 +74,7 @@ export default function MarkdownPreview({
   allowHideAnswers = true,
   interactiveGames = false,
   strictFolderMode = false,
+  showRaw = false,
   flashcardStats = null,
   examStats = null,
   noteUpdatedAt = null,
@@ -86,7 +86,6 @@ export default function MarkdownPreview({
 }) {
   const { t, lang } = useLanguage();
   const [hideAnswers, setHideAnswers] = useState(false);
-  const [showRaw, setShowRaw] = useState(false);
 
   const detectedCards = useMemo(
     () => (interactiveGames ? parseFlashcardsFromContent(content || '') : []),
@@ -194,43 +193,30 @@ export default function MarkdownPreview({
 
   return (
     <div className="mx-auto max-w-3xl leading-relaxed text-neutral-800 dark:text-[#E4E4E7]">
-      {/* Barra superior discreta para ocultar respuestas o alternar texto original */}
-      {(answersPresent || (interactiveGames && hasDetectedGames)) && (
+      {/* Botón para ocultar respuestas cuando se visualiza el examen en texto plano */}
+      {answersPresent && (
         <div className="mb-4 flex flex-wrap items-center justify-end gap-2">
-          {answersPresent && (
-            <button
-              type="button"
-              onClick={() => setHideAnswers((prev) => !prev)}
-              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
-                hideAnswers
-                  ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-300'
-                  : 'border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-50 dark:border-[#2E3442] dark:bg-[#181B22] dark:text-[#E4E4E7] dark:hover:bg-[#222733]'
-              }`}
-            >
-              {hideAnswers ? (
-                <>
-                  <Eye className="h-3.5 w-3.5" />
-                  <span>{t('preview.showAnswers')}</span>
-                </>
-              ) : (
-                <>
-                  <EyeOff className="h-3.5 w-3.5" />
-                  <span>{t('preview.hideAnswers')}</span>
-                </>
-              )}
-            </button>
-          )}
-
-          {interactiveGames && hasDetectedGames && (
-            <button
-              type="button"
-              onClick={() => setShowRaw((prev) => !prev)}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 bg-white px-2.5 py-1 text-[11px] font-medium text-neutral-500 transition-colors hover:bg-neutral-50 hover:text-neutral-800 dark:border-[#2E3442] dark:bg-[#181B22] dark:text-neutral-400 dark:hover:bg-[#222733] dark:hover:text-[#E4E4E7]"
-            >
-              <Code2 className="h-3.5 w-3.5" />
-              <span>{showRaw ? t('preview.hideRaw') : t('preview.showRaw')}</span>
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setHideAnswers((prev) => !prev)}
+            className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+              hideAnswers
+                ? 'border-amber-300 bg-amber-50 text-amber-800 hover:bg-amber-100 dark:border-amber-800/70 dark:bg-amber-950/40 dark:text-amber-300'
+                : 'border-neutral-200 bg-white text-neutral-600 hover:bg-neutral-50 dark:border-[#2E3442] dark:bg-[#181B22] dark:text-[#E4E4E7] dark:hover:bg-[#222733]'
+            }`}
+          >
+            {hideAnswers ? (
+              <>
+                <Eye className="h-3.5 w-3.5" />
+                <span>{t('preview.showAnswers')}</span>
+              </>
+            ) : (
+              <>
+                <EyeOff className="h-3.5 w-3.5" />
+                <span>{t('preview.hideAnswers')}</span>
+              </>
+            )}
+          </button>
         </div>
       )}
 

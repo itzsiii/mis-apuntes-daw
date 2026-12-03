@@ -3,14 +3,21 @@ import {
   BookOpen,
   Calendar,
   Check,
+  ChevronRight,
   ClipboardCheck,
+  Code2,
   Columns2,
   Download,
+  FolderInput,
+  FolderOpen,
+  History,
   Layers,
   ListChecks,
   Maximize2,
   Minimize2,
+  MoreVertical,
   Pencil,
+  Trash2,
   Zap,
 } from 'lucide-react';
 import MarkdownEditor from './MarkdownEditor';
@@ -29,6 +36,7 @@ import { getCardStat, isCardDue } from '../../utils/srs';
 
 export default function EditorView({
   note,
+  folderPath = [],
   strictFolderMode = false,
   focusMode = false,
   onToggleFocusMode,
@@ -41,12 +49,32 @@ export default function EditorView({
   onQuickAddCard,
   onQuickAddQuestion,
   onManageCards,
+  onOpenHistory,
+  onMoveNote,
+  onDeleteNote,
 }) {
   const { t, lang, formatDate } = useLanguage();
 
   // Modo lectura por defecto en todos los dispositivos
   const [viewMode, setViewMode] = useState('preview');
   const [convertToast, setConvertToast] = useState('');
+  const [menuState, setMenuState] = useState(() => ({
+    noteId: note?.id || null,
+    open: false,
+  }));
+  const [rawToggle, setRawToggle] = useState(() => ({
+    noteId: note?.id || null,
+    value: false,
+  }));
+  const menuOpen = menuState.noteId === note?.id ? menuState.open : false;
+  const setMenuOpen = (updater) => {
+    setMenuState((prev) => {
+      const currentOpen = prev.noteId === note?.id ? prev.open : false;
+      const nextOpen = typeof updater === 'function' ? updater(currentOpen) : updater;
+      return { noteId: note?.id || null, open: nextOpen };
+    });
+  };
+  const showRaw = rawToggle.noteId === note?.id ? rawToggle.value : false;
 
   useEffect(() => {
     const media = window.matchMedia('(max-width: 1023px)');
@@ -61,6 +89,7 @@ export default function EditorView({
 
   const previewScrollRef = useRef(null);
   const titleInputRef = useRef(null);
+  const menuRef = useRef(null);
 
   useEffect(() => {
     if (previewScrollRef.current) {
@@ -68,6 +97,25 @@ export default function EditorView({
     }
     setConvertToast('');
   }, [note?.id]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const closeMenu = () => setMenuState((prev) => ({ ...prev, open: false }));
+    const handleOutside = (e) => {
+      if (menuRef.current && !menuRef.current.contains(e.target)) {
+        closeMenu();
+      }
+    };
+    const handleEsc = (e) => {
+      if (e.key === 'Escape') closeMenu();
+    };
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [menuOpen]);
 
   const handleEditorScroll = (e) => {
     if (viewMode !== 'split' || !previewScrollRef.current) return;
@@ -108,6 +156,8 @@ export default function EditorView({
   );
   const examQuestions = examInfo.questions;
 
+  const hasDetectedGames = noteCards.length > 0 || examQuestions.length > 0;
+
   const noteDateValue =
     note?.note_date ||
     (note?.created_at ? String(note.created_at).slice(0, 10) : toDateInputValue());
@@ -138,9 +188,21 @@ export default function EditorView({
     }
   };
 
+  const handleToggleRaw = () => {
+    const nextVal = !showRaw;
+    setRawToggle({ noteId: note?.id || null, value: nextVal });
+    if (nextVal && viewMode === 'edit') {
+      setViewMode('preview');
+    }
+    setMenuOpen(false);
+  };
+
+  const menuItemClass =
+    'flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-neutral-700 transition-colors hover:bg-neutral-100 dark:text-neutral-200 dark:hover:bg-[#222733]';
+
   return (
     <div className="flex h-full flex-col overflow-hidden bg-white dark:bg-[#111318]">
-      {/* Barra de herramientas limpia */}
+      {/* Barra de herramientas despejada: acciones primarias + menú secundario */}
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-neutral-200/80 bg-white px-4 py-2 sm:px-6 dark:border-[#262A35] dark:bg-[#181B22]">
         <div className="flex items-center gap-1.5">
           <div className="inline-flex items-center rounded-lg bg-neutral-100 p-0.5 text-xs dark:bg-[#111318]">
@@ -188,30 +250,13 @@ export default function EditorView({
           </button>
         </div>
 
-        {/* Acciones derechas */}
-        <div className="flex flex-wrap items-center gap-2">
-          {formattedDate && !focusMode && (
-            <span className="hidden text-[11px] text-neutral-400 sm:inline dark:text-neutral-500">
-              {t('editor.editedAt', { date: formattedDate })}
-            </span>
-          )}
-
+        {/* Acciones primarias derechas + menú ⋮ */}
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           {convertToast && (
             <span className="inline-flex items-center gap-1 text-xs font-medium text-emerald-600 dark:text-emerald-400">
               <Check className="h-3.5 w-3.5" />
               {convertToast}
             </span>
-          )}
-
-          {noteCards.length === 0 && !strictFolderMode && convertibleCount > 0 && (
-            <button
-              type="button"
-              onClick={handleConvertDefinitions}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50/80 px-2.5 py-1 text-xs font-medium text-amber-800 transition-colors hover:bg-amber-100 dark:border-amber-800/60 dark:bg-amber-950/40 dark:text-amber-300 dark:hover:bg-amber-950/70"
-            >
-              <Zap className="h-3.5 w-3.5" />
-              <span>{t('editor.convertDefsBtn')}</span>
-            </button>
           )}
 
           {noteCards.length > 0 && onOpenFlashcards && (
@@ -239,18 +284,6 @@ export default function EditorView({
             </button>
           )}
 
-          {onManageCards && (noteCards.length > 0 || viewMode !== 'preview') && (
-            <button
-              type="button"
-              onClick={onManageCards}
-              title={t('editor.manageCardsBtn')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 bg-white px-2.5 py-1 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-50 dark:border-[#2E3442] dark:bg-[#111318] dark:text-[#E4E4E7] dark:hover:bg-[#222733]"
-            >
-              <ListChecks className="h-3.5 w-3.5" />
-              <span className="hidden md:inline">{t('editor.manageCardsBtn')}</span>
-            </button>
-          )}
-
           {examQuestions.length > 0 && onOpenExam && (
             <button
               type="button"
@@ -268,18 +301,6 @@ export default function EditorView({
                   })}
                 </span>
               )}
-            </button>
-          )}
-
-          {!focusMode && (
-            <button
-              type="button"
-              onClick={() => downloadMarkdownFile(note.title, note.content)}
-              title={t('editor.downloadTitle')}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-neutral-200 bg-white px-2.5 py-1 text-xs font-medium text-neutral-700 transition-colors hover:bg-neutral-50 dark:border-[#2E3442] dark:bg-[#111318] dark:text-[#E4E4E7] dark:hover:bg-[#222733]"
-            >
-              <Download className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">{t('editor.download')}</span>
             </button>
           )}
 
@@ -313,11 +334,156 @@ export default function EditorView({
               )}
             </button>
           )}
+
+          {/* Menú desplegable ⋮ con acciones secundarias */}
+          <div ref={menuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setMenuOpen((prev) => !prev)}
+              title={t('editor.moreActions')}
+              aria-label={t('editor.moreActions')}
+              aria-expanded={menuOpen}
+              className="rounded-lg border border-neutral-200 bg-white p-1.5 text-neutral-600 transition-colors hover:bg-neutral-50 hover:text-neutral-900 dark:border-[#2E3442] dark:bg-[#111318] dark:text-neutral-300 dark:hover:bg-[#222733] dark:hover:text-[#E4E4E7]"
+            >
+              <MoreVertical className="h-3.5 w-3.5" />
+            </button>
+
+            {menuOpen && (
+              <div className="absolute right-0 z-30 mt-1.5 w-60 rounded-xl border border-neutral-200 bg-white p-1.5 shadow-xl dark:border-[#2E3442] dark:bg-[#181B22]">
+                {onManageCards && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onManageCards();
+                    }}
+                    className={menuItemClass}
+                  >
+                    <ListChecks className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                    <span>{t('editor.manageCardsBtn')}</span>
+                  </button>
+                )}
+
+                {noteCards.length === 0 && !strictFolderMode && convertibleCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      handleConvertDefinitions();
+                    }}
+                    className={menuItemClass}
+                  >
+                    <Zap className="h-3.5 w-3.5 shrink-0 text-amber-500" />
+                    <span>{t('editor.convertDefsBtn')}</span>
+                  </button>
+                )}
+
+                {hasDetectedGames && (
+                  <button
+                    type="button"
+                    onClick={handleToggleRaw}
+                    className={menuItemClass}
+                  >
+                    <Code2 className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                    <span>
+                      {showRaw ? t('preview.hideRaw') : t('preview.showRaw')}
+                    </span>
+                  </button>
+                )}
+
+                {onOpenHistory && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onOpenHistory();
+                    }}
+                    className={menuItemClass}
+                  >
+                    <History className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                    <span>{t('editor.historyBtn')}</span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    downloadMarkdownFile(note.title, note.content);
+                  }}
+                  className={menuItemClass}
+                >
+                  <Download className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                  <span>{t('editor.download')}</span>
+                </button>
+
+                {(onMoveNote || onDeleteNote) && (
+                  <div className="my-1 border-t border-neutral-100 dark:border-[#262A35]" />
+                )}
+
+                {onMoveNote && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onMoveNote(note);
+                    }}
+                    className={menuItemClass}
+                  >
+                    <FolderInput className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                    <span>{t('editor.moveNoteBtn')}</span>
+                  </button>
+                )}
+
+                {onDeleteNote && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onDeleteNote(note);
+                    }}
+                    className="flex w-full items-center gap-2 rounded-lg px-2.5 py-1.5 text-left text-xs text-red-600 transition-colors hover:bg-red-50 dark:text-red-400 dark:hover:bg-red-950/50"
+                  >
+                    <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>{t('editor.trashNoteBtn')}</span>
+                  </button>
+                )}
+
+                {formattedDate && (
+                  <p className="mt-1 border-t border-neutral-100 px-2.5 pt-1.5 pb-0.5 text-[10px] text-neutral-400 dark:border-[#262A35] dark:text-neutral-500">
+                    {t('editor.editedAt', { date: formattedDate })}
+                  </p>
+                )}
+              </div>
+            )}
+          </div>
         </div>
       </div>
 
-      {/* Título editable y fecha del apunte */}
-      <div className="shrink-0 border-b border-neutral-100 px-4 pt-5 pb-3 sm:px-8 dark:border-[#232732]">
+      {/* Migas de pan, título editable y fecha del apunte */}
+      <div className="shrink-0 border-b border-neutral-100 px-4 pt-4 pb-3 sm:px-8 dark:border-[#232732]">
+        {folderPath.length > 0 && (
+          <nav
+            aria-label="Breadcrumb"
+            className={`mb-2 flex flex-wrap items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400 ${
+              viewMode !== 'split' ? 'mx-auto max-w-3xl' : ''
+            }`}
+          >
+            <FolderOpen className="mr-0.5 h-3.5 w-3.5 shrink-0 text-neutral-400" />
+            {folderPath.map((seg, idx) => (
+              <span key={seg.id} className="inline-flex items-center gap-1">
+                {idx > 0 && (
+                  <ChevronRight className="h-3 w-3 shrink-0 text-neutral-300 dark:text-neutral-600" />
+                )}
+                <span className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-medium text-neutral-600 dark:text-neutral-300">
+                  {seg.icon && <span aria-hidden="true">{seg.icon}</span>}
+                  <span>{seg.name}</span>
+                </span>
+              </span>
+            ))}
+          </nav>
+        )}
+
         <div
           className={`flex flex-wrap items-center justify-between gap-3 ${
             viewMode !== 'split' ? 'mx-auto max-w-3xl' : ''
@@ -384,6 +550,7 @@ export default function EditorView({
                 content={note.content ?? ''}
                 interactiveGames
                 strictFolderMode={strictFolderMode}
+                showRaw={showRaw}
                 flashcardStats={note.flashcard_stats}
                 examStats={note.exam_stats}
                 noteUpdatedAt={note.updated_at}
@@ -417,6 +584,7 @@ export default function EditorView({
                   content={note.content ?? ''}
                   interactiveGames
                   strictFolderMode={strictFolderMode}
+                  showRaw={showRaw}
                   flashcardStats={note.flashcard_stats}
                   examStats={note.exam_stats}
                   noteUpdatedAt={note.updated_at}

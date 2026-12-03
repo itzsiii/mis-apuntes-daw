@@ -242,6 +242,7 @@ D) echo()
 
 const TEMPLATES = {
   es: {
+    course: { name: '1º DAW', icon: '🎓' },
     folders: [
       { name: 'Programación', icon: '💻' },
       { name: 'Bases de Datos', icon: '🗄️' },
@@ -252,6 +253,7 @@ const TEMPLATES = {
     welcome: { title: '👋 Bienvenido/a a tus apuntes', content: WELCOME_ES },
   },
   en: {
+    course: { name: '1º DAW', icon: '🎓' },
     folders: [
       { name: 'Programming', icon: '💻' },
       { name: 'Databases', icon: '🗄️' },

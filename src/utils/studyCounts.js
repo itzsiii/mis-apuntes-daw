@@ -1,9 +1,11 @@
 import { noteSortKey } from './dates.js';
+import { getSubtreeFolderIds } from './folderTree.js';
 import { parseFlashcardsFromContent } from './parseFlashcards.js';
 import { parseExamFromContent } from './parseExam.js';
 
 const cache = new Map();
 const STRICT_STORAGE_KEY = 'studynotes-folder-strict';
+const EXPANDED_STORAGE_PREFIX = 'studynotes-expanded-folders';
 
 /**
  * Carga las preferencias de "Modo estricto" por carpeta desde localStorage.
@@ -31,6 +33,35 @@ export function saveFolderStrictPrefs(prefs) {
 }
 
 /**
+ * Carga el conjunto de carpetas desplegadas desde localStorage (`null` si aún no se guardó).
+ */
+export function loadExpandedFolders(userId) {
+  if (typeof window === 'undefined') return null;
+  try {
+    const key = userId ? `${EXPANDED_STORAGE_PREFIX}-${userId}` : EXPANDED_STORAGE_PREFIX;
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return null;
+    const arr = JSON.parse(raw);
+    return Array.isArray(arr) ? new Set(arr) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Persiste el estado abierto/cerrado de las carpetas en localStorage.
+ */
+export function saveExpandedFolders(userId, expandedSet) {
+  if (typeof window === 'undefined') return;
+  try {
+    const key = userId ? `${EXPANDED_STORAGE_PREFIX}-${userId}` : EXPANDED_STORAGE_PREFIX;
+    window.localStorage.setItem(key, JSON.stringify(Array.from(expandedSet || [])));
+  } catch {
+    // Ignorar errores de almacenamiento
+  }
+}
+
+/**
  * Cuenta tarjetas y preguntas manuales de un apunte con caché por id + contenido.
  */
 export function getNoteStudyCounts(note) {
@@ -48,7 +79,27 @@ export function getNoteStudyCounts(note) {
 }
 
 /**
- * Cuenta tarjetas y preguntas disponibles en una carpeta:
+ * Devuelve todos los apuntes de una carpeta y sus subcarpetas descendientes sin duplicados.
+ */
+export function getFolderSubtreeNotes(folderId, allFolders = [], allNotes = []) {
+  if (!folderId) return [];
+  const activeFolders = allFolders.filter((f) => !f?.deleted_at);
+  const subtreeIds = new Set(getSubtreeFolderIds(folderId, activeFolders));
+  const seenNoteIds = new Set();
+  const result = [];
+
+  for (const note of allNotes) {
+    if (!note?.id || note.deleted_at || seenNoteIds.has(note.id)) continue;
+    if (subtreeIds.has(note.folder_id)) {
+      seenNoteIds.add(note.id);
+      result.push(note);
+    }
+  }
+  return result;
+}
+
+/**
+ * Cuenta tarjetas y preguntas disponibles en una lista de apuntes:
  * - Si hay preguntas manuales, devuelve SOLO las preguntas manuales.
  * - Si hay 0 preguntas manuales y NO está en modo estricto, autogenera desde flashcards si suman >= 4.
  */
@@ -70,6 +121,22 @@ export function getFolderStudyCounts(folderNotes, { strict = false } = {}) {
   return {
     cards,
     questions: autoQuestions,
+  };
+}
+
+/**
+ * Contadores acumulados de tarjetas y preguntas para una carpeta y todos sus descendientes.
+ */
+export function getFolderSubtreeStudyCounts(
+  folderId,
+  allFolders = [],
+  allNotes = [],
+  { strict = false } = {}
+) {
+  const subtreeNotes = getFolderSubtreeNotes(folderId, allFolders, allNotes);
+  return {
+    notesCount: subtreeNotes.length,
+    ...getFolderStudyCounts(subtreeNotes, { strict }),
   };
 }
 

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { FileText, Folder, Loader2, Search, X } from 'lucide-react';
 import { useSearch } from '../../hooks/useSearch';
 import { useLanguage } from '../../hooks/useLanguage';
+import { flattenFolderTree } from '../../utils/folderTree';
 
 function getSnippet(content, query) {
   if (!content) return '';
@@ -25,7 +26,12 @@ export default function SearchBar({ userId, folders, onSelectNote }) {
 
   const { results, searching } = useSearch(userId, query);
 
-  const folderMap = new Map(folders.map((f) => [f.id, f.name]));
+  const folderMap = new Map(
+    flattenFolderTree(folders).map((f) => [f.id, f.pathLabel || f.name])
+  );
+  const visibleResults = results.filter(
+    (item) => !item.deleted_at && (!item.folder_id || folderMap.has(item.folder_id))
+  );
 
   // Cerrar dropdown al hacer clic fuera
   useEffect(() => {
@@ -103,13 +109,13 @@ export default function SearchBar({ userId, folders, onSelectNote }) {
               <Loader2 className="h-3.5 w-3.5 animate-spin" />
               {t('search.searching')}
             </div>
-          ) : results.length === 0 ? (
+          ) : visibleResults.length === 0 ? (
             <div className="py-6 text-center text-xs text-neutral-500 dark:text-neutral-400">
               {t('search.noResults', { query: query.trim() })}
             </div>
           ) : (
             <ul className="space-y-0.5">
-              {results.map((item) => {
+              {visibleResults.map((item) => {
                 const folderName = folderMap.get(item.folder_id) || t('search.folderFallback');
                 const snippet = getSnippet(item.content, query.trim());
                 return (

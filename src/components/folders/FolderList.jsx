@@ -1,6 +1,7 @@
-import { useCallback, useState } from 'react';
+import { useCallback, useMemo, useState } from 'react';
 import FolderItem from './FolderItem';
 import { useLanguage } from '../../hooks/useLanguage';
+import { buildFolderTree } from '../../utils/folderTree';
 
 const SORT_STORAGE_KEY = 'daw-notes-folder-sort';
 
@@ -18,14 +19,27 @@ export default function FolderList({
   notes,
   expandedFolders,
   activeNoteId,
+  isMobile = false,
+  selectionMode = false,
+  selectedFolderIds = null,
+  selectedNoteIds = null,
+  onToggleSelectFolder,
+  onToggleSelectNote,
+  onCtrlSelectFolder,
+  onCtrlSelectNote,
   strictPrefs = {},
   onToggleStrictMode,
   onToggleExpand,
+  onExpandFolder,
   onSelectNote,
   onCreateNote,
+  onCreateSubfolder,
+  onCreateUnitsBatch,
   onRenameFolder,
+  onRequestMoveFolder,
   onDeleteFolder,
   onRenameNote,
+  onRequestMoveNote,
   onDeleteNote,
   onStudyFolderFlashcards,
   onStartFolderExam,
@@ -46,7 +60,9 @@ export default function FolderList({
     });
   }, []);
 
-  if (folders.length === 0) {
+  const folderTree = useMemo(() => buildFolderTree(folders), [folders]);
+
+  if (folderTree.length === 0) {
     return (
       <div className="px-3 py-6 text-center text-xs text-neutral-400 dark:text-neutral-500">
         {t('folder.none')}
@@ -55,33 +71,44 @@ export default function FolderList({
   }
 
   return (
-    <div className="space-y-1">
-      {folders.map((folder) => {
-        const folderNotes = notes.filter((n) => n.folder_id === folder.id);
-        return (
-          <FolderItem
-            key={folder.id}
-            folder={folder}
-            notes={folderNotes}
-            isExpanded={expandedFolders.has(folder.id)}
-            activeNoteId={activeNoteId}
-            strictMode={Boolean(strictPrefs?.[folder.id])}
-            onToggleStrictMode={onToggleStrictMode}
-            sortMode={sortPrefs[folder.id] || 'manual'}
-            onChangeSort={handleChangeSort}
-            onToggleExpand={onToggleExpand}
-            onSelectNote={onSelectNote}
-            onCreateNote={onCreateNote}
-            onRenameFolder={onRenameFolder}
-            onDeleteFolder={onDeleteFolder}
-            onRenameNote={onRenameNote}
-            onDeleteNote={onDeleteNote}
-            onStudyFolderFlashcards={onStudyFolderFlashcards}
-            onStartFolderExam={onStartFolderExam}
-            onScanNotes={onScanNotes}
-          />
-        );
-      })}
+    <div className="space-y-0.5">
+      {folderTree.map((rootNode) => (
+        <FolderItem
+          key={rootNode.id}
+          node={rootNode}
+          allFolders={folders}
+          allNotes={notes}
+          expandedFolders={expandedFolders}
+          activeNoteId={activeNoteId}
+          isMobile={isMobile}
+          selectionMode={selectionMode}
+          selectedFolderIds={selectedFolderIds}
+          selectedNoteIds={selectedNoteIds}
+          onToggleSelectFolder={onToggleSelectFolder}
+          onToggleSelectNote={onToggleSelectNote}
+          onCtrlSelectFolder={onCtrlSelectFolder}
+          onCtrlSelectNote={onCtrlSelectNote}
+          strictPrefs={strictPrefs}
+          sortPrefs={sortPrefs}
+          onChangeSort={handleChangeSort}
+          onToggleStrictMode={onToggleStrictMode}
+          onToggleExpand={onToggleExpand}
+          onExpandFolder={onExpandFolder}
+          onSelectNote={onSelectNote}
+          onCreateNote={onCreateNote}
+          onCreateSubfolder={onCreateSubfolder}
+          onCreateUnitsBatch={onCreateUnitsBatch}
+          onRenameFolder={onRenameFolder}
+          onRequestMoveFolder={onRequestMoveFolder}
+          onDeleteFolder={onDeleteFolder}
+          onRenameNote={onRenameNote}
+          onRequestMoveNote={onRequestMoveNote}
+          onDeleteNote={onDeleteNote}
+          onStudyFolderFlashcards={onStudyFolderFlashcards}
+          onStartFolderExam={onStartFolderExam}
+          onScanNotes={onScanNotes}
+        />
+      ))}
     </div>
   );
 }

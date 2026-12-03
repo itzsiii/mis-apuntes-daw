@@ -22,6 +22,7 @@ export function useSearch(userId, query, delay = 250) {
           .from('notes')
           .select('id, folder_id, title, content, updated_at')
           .eq('user_id', userId)
+          .is('deleted_at', null)
           .or(`title.ilike.%${safe}%,content.ilike.%${safe}%`)
           .order('updated_at', { ascending: false })
           .limit(20);

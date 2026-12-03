@@ -1,4 +1,5 @@
 import { toDateInputValue } from './dates.js';
+import { flattenFolderTree, getSubtreeFolderIds } from './folderTree.js';
 import { normalizeForHash } from './hash.js';
 import { parseFlashcardsFromContent } from './parseFlashcards.js';
 
@@ -162,11 +163,27 @@ export function computeNextCardStat(
   };
 }
 
+function sortDueCards(cards) {
+  return [...cards].sort((a, b) => {
+    const aHasStat = Boolean(a.srs);
+    const bHasStat = Boolean(b.srs);
+    if (aHasStat !== bHasStat) return aHasStat ? -1 : 1;
+    const aDate = a.srs?.nextReview || '';
+    const bDate = b.srs?.nextReview || '';
+    if (aDate !== bDate) return aDate < bDate ? -1 : 1;
+    return 0;
+  });
+}
+
 /**
- * Construye el resumen global y por asignatura de tarjetas pendientes para hoy.
+ * Construye el resumen global y jerárquico (Curso -> Asignatura -> Unidades) de tarjetas
+ * pendientes para hoy sin duplicar apuntes ni tarjetas.
  */
 export function buildTodayReviewSummary(folders = [], notes = [], today = toDateInputValue()) {
-  const folderSummaries = [];
+  const activeFolders = folders.filter((f) => f && !f.deleted_at);
+  const activeNotes = notes.filter((n) => n && !n.deleted_at);
+  const folderById = new Map(activeFolders.map((f) => [f.id, f]));
+  const directBuckets = new Map();
   const allDueCards = [];
   let totalCards = 0;
   let nextUpcomingReview = null;
@@ -177,86 +194,137 @@ export function buildTodayReviewSummary(folders = [], notes = [], today = toDate
     return currentEarliest;
   };
 
-  for (const folder of folders) {
-    const folderNotes = notes.filter((n) => n.folder_id === folder.id);
-    const folderDueCards = [];
-    const folderAllCards = [];
+  for (const folder of activeFolders) {
+    directBuckets.set(folder.id, {
+      noteCount: 0,
+      totalCards: 0,
+      upToDateCount: 0,
+      dueCards: [],
+      allCards: [],
+      nextUpcomingReview: null,
+    });
+  }
+
+  const seenNoteIds = new Set();
+  for (const note of activeNotes) {
+    if (!note?.id || seenNoteIds.has(note.id)) continue;
+    seenNoteIds.add(note.id);
+
+    const folder = folderById.get(note.folder_id);
+    const bucket = directBuckets.get(note.folder_id);
+    if (bucket) bucket.noteCount += 1;
+
+    const cards = parseFlashcardsFromContent(note.content || '', note);
+    const refDate = note.updated_at ? String(note.updated_at).slice(0, 10) : today;
+    const stats = note.flashcard_stats || {};
+
+    for (const card of cards) {
+      const enrichedCard = {
+        ...card,
+        folderId: note.folder_id,
+        folderName: folder?.name || '',
+        folderIcon: folder?.icon || '',
+      };
+      const stat = getCardStat(stats, enrichedCard, refDate, today);
+      totalCards += 1;
+      if (bucket) {
+        bucket.totalCards += 1;
+        bucket.allCards.push(enrichedCard);
+      }
+
+      if (isCardDue(stat, today)) {
+        const dueCard = { ...enrichedCard, srs: stat };
+        allDueCards.push(dueCard);
+        if (bucket) bucket.dueCards.push(dueCard);
+      } else {
+        if (bucket) {
+          bucket.upToDateCount += 1;
+          bucket.nextUpcomingReview = trackUpcoming(
+            stat?.nextReview,
+            bucket.nextUpcomingReview
+          );
+        }
+        nextUpcomingReview = trackUpcoming(stat?.nextReview, nextUpcomingReview);
+      }
+    }
+  }
+
+  const flatNodes = flattenFolderTree(activeFolders);
+  const summaryById = new Map();
+
+  for (const node of flatNodes) {
+    const subtreeIds = getSubtreeFolderIds(node.id, activeFolders);
+    let noteCount = 0;
     let folderTotal = 0;
     let folderUpToDate = 0;
     let folderNextUpcoming = null;
+    const folderDueCards = [];
+    const folderAllCards = [];
 
-    for (const note of folderNotes) {
-      const cards = parseFlashcardsFromContent(note.content || '', note);
-      const refDate = note.updated_at ? String(note.updated_at).slice(0, 10) : today;
-      const stats = note.flashcard_stats || {};
-
-      for (const card of cards) {
-        const enrichedCard = {
-          ...card,
-          folderId: folder.id,
-          folderName: folder.name,
-          folderIcon: folder.icon,
-        };
-        const stat = getCardStat(stats, enrichedCard, refDate, today);
-        folderTotal += 1;
-        totalCards += 1;
-        folderAllCards.push(enrichedCard);
-
-        if (isCardDue(stat, today)) {
-          folderDueCards.push({ ...enrichedCard, srs: stat });
-        } else {
-          folderUpToDate += 1;
-          folderNextUpcoming = trackUpcoming(stat?.nextReview, folderNextUpcoming);
-          nextUpcomingReview = trackUpcoming(stat?.nextReview, nextUpcomingReview);
-        }
-      }
+    for (const subId of subtreeIds) {
+      const b = directBuckets.get(subId);
+      if (!b) continue;
+      noteCount += b.noteCount;
+      folderTotal += b.totalCards;
+      folderUpToDate += b.upToDateCount;
+      folderNextUpcoming = trackUpcoming(b.nextUpcomingReview, folderNextUpcoming);
+      folderDueCards.push(...b.dueCards);
+      folderAllCards.push(...b.allCards);
     }
 
-    // Prioriza tarjetas vencidas/en Caja 1 sobre tarjetas nuevas sin revisar
-    folderDueCards.sort((a, b) => {
-      const aHasStat = Boolean(a.srs);
-      const bHasStat = Boolean(b.srs);
-      if (aHasStat !== bHasStat) return aHasStat ? -1 : 1;
-      const aDate = a.srs?.nextReview || '';
-      const bDate = b.srs?.nextReview || '';
-      if (aDate !== bDate) return aDate < bDate ? -1 : 1;
-      return 0;
-    });
-
-    allDueCards.push(...folderDueCards);
-    folderSummaries.push({
-      folder,
-      noteCount: folderNotes.length,
+    summaryById.set(node.id, {
+      folder: node,
+      depth: node.depth,
+      childrenCount: node.children.length,
+      noteCount,
       totalCards: folderTotal,
       dueCount: folderDueCards.length,
       upToDateCount: folderUpToDate,
-      dueCards: folderDueCards,
+      dueCards: sortDueCards(folderDueCards),
       allCards: folderAllCards,
       nextUpcomingReview: folderNextUpcoming,
     });
   }
 
-  allDueCards.sort((a, b) => {
-    const aHasStat = Boolean(a.srs);
-    const bHasStat = Boolean(b.srs);
-    if (aHasStat !== bHasStat) return aHasStat ? -1 : 1;
-    const aDate = a.srs?.nextReview || '';
-    const bDate = b.srs?.nextReview || '';
-    if (aDate !== bDate) return aDate < bDate ? -1 : 1;
-    return 0;
-  });
+  // Lista plana de asignaturas (nivel 0 sin hijos, o nivel 1 dentro de cursos)
+  const folderSummaries = [];
+  const courseGroups = [];
+  const standaloneSubjects = [];
 
-  const dueCount = allDueCards.length;
+  for (const node of flatNodes) {
+    const item = summaryById.get(node.id);
+    if (!item) continue;
+
+    if (node.depth === 0 && node.children.length > 0) {
+      const subjects = node.children
+        .map((child) => summaryById.get(child.id))
+        .filter(Boolean);
+      courseGroups.push({
+        ...item,
+        subjects,
+      });
+    } else if (node.depth === 0 && node.children.length === 0) {
+      standaloneSubjects.push(item);
+      folderSummaries.push(item);
+    } else if (node.depth === 1) {
+      folderSummaries.push(item);
+    }
+  }
+
+  const sortedAllDue = sortDueCards(allDueCards);
+  const dueCount = sortedAllDue.length;
   const estimatedMinutes = dueCount > 0 ? Math.max(1, Math.round((dueCount * 12) / 60)) : 0;
 
   return {
     totalCards,
-    dueCards: allDueCards,
+    dueCards: sortedAllDue,
     dueCount,
     upToDateCount: Math.max(0, totalCards - dueCount),
     estimatedMinutes,
     nextUpcomingReview,
     folderSummaries,
+    courseGroups,
+    standaloneSubjects,
   };
 }
 
