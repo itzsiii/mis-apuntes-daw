@@ -49,7 +49,12 @@ export default function CodeBlock({
 
   if (!isBlock) {
     return (
-      <code className={className} {...props}>
+      <code
+        className={`rounded-[0.35rem] border border-indigo-200/70 bg-indigo-50 px-[0.38em] py-[0.12em] text-[0.86em] font-medium text-indigo-700 dark:border-indigo-400/15 dark:bg-indigo-500/10 dark:text-indigo-300 ${
+          className || ''
+        }`}
+        {...props}
+      >
         {children}
       </code>
     );

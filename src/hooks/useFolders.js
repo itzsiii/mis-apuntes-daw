@@ -4,9 +4,11 @@ import {
   buildFolderTree,
   canMoveFolder,
   getDescendantFolderIds,
+  getEffectiveSpaceType,
   getFolderDepth,
   getSubtreeFolderIds,
   MAX_FOLDER_DEPTH,
+  normalizeSpaceType,
 } from '../utils/folderTree';
 import {
   applyFolderActiveRealtime,
@@ -144,15 +146,25 @@ export function useFolders(user) {
   const folderTree = useMemo(() => buildFolderTree(folders), [folders]);
 
   /**
-   * Crea una carpeta o subcarpeta. Acepta objeto `{ name, icon, parentId }`
-   * o argumentos posicionales `(name, icon, parentId)`.
+   * Crea una carpeta o subcarpeta. Acepta objeto `{ name, icon, parentId, spaceType }`
+   * o argumentos posicionales `(name, icon, parentId, spaceType)`.
    * Impide crear subcarpetas si el padre ya está en profundidad máxima (`depth === 2`).
    */
-  const createFolder = async (nameOrOptions, iconArg = '📁', parentIdArg = null) => {
+  const createFolder = async (
+    nameOrOptions,
+    iconArg = '📁',
+    parentIdArg = null,
+    spaceTypeArg = 'study'
+  ) => {
     const opts =
       nameOrOptions && typeof nameOrOptions === 'object'
         ? nameOrOptions
-        : { name: nameOrOptions, icon: iconArg, parentId: parentIdArg };
+        : {
+            name: nameOrOptions,
+            icon: iconArg,
+            parentId: parentIdArg,
+            spaceType: spaceTypeArg,
+          };
 
     const trimmed = (opts.name || '').trim();
     const resolvedIcon = opts.icon ?? '📁';
@@ -169,6 +181,10 @@ export function useFolders(user) {
       }
     }
 
+    const resolvedSpaceType = resolvedParentId
+      ? getEffectiveSpaceType(resolvedParentId, foldersRef.current)
+      : normalizeSpaceType(opts.spaceType ?? opts.space_type ?? spaceTypeArg);
+
     const { data, error: insertError } = await supabase
       .from('folders')
       .insert({
@@ -176,6 +192,7 @@ export function useFolders(user) {
         name: trimmed,
         icon: resolvedIcon,
         parent_id: resolvedParentId,
+        space_type: resolvedSpaceType,
       })
       .select()
       .single();
@@ -187,17 +204,23 @@ export function useFolders(user) {
   };
 
   /**
-   * Crea varias carpetas de una vez conservando el orden recibido ([{ name, icon, parentId }]).
+   * Crea varias carpetas de una vez conservando el orden recibido ([{ name, icon, parentId, spaceType }]).
    */
   const createFolders = async (items, defaultParentId = null) => {
     if (!userId) return [];
     const payload = items
-      .map((item) => ({
-        user_id: userId,
-        name: (item.name || '').trim(),
-        icon: item.icon ?? '📁',
-        parent_id: item.parentId ?? defaultParentId ?? null,
-      }))
+      .map((item) => {
+        const parentId = item.parentId ?? defaultParentId ?? null;
+        return {
+          user_id: userId,
+          name: (item.name || '').trim(),
+          icon: item.icon ?? '📁',
+          parent_id: parentId,
+          space_type: parentId
+            ? getEffectiveSpaceType(parentId, foldersRef.current)
+            : normalizeSpaceType(item.spaceType ?? item.space_type ?? 'study'),
+        };
+      })
       .filter((item) => item.name);
     if (payload.length === 0) return [];
 
@@ -269,6 +292,26 @@ export function useFolders(user) {
     const { data, error: updateError } = await supabase
       .from('folders')
       .update({ name: trimmed })
+      .eq('id', folderId)
+      .select()
+      .single();
+
+    if (updateError) throw updateError;
+
+    commitActive((prev) => prev.map((f) => (f.id === folderId ? data : f)));
+    return data;
+  };
+
+  /**
+   * Cambia el tipo de espacio (`'study' | 'general'`) de una carpeta raíz en Supabase.
+   */
+  const updateFolderSpaceType = async (folderId, nextSpaceType) => {
+    if (!folderId) return null;
+    const resolvedSpaceType = normalizeSpaceType(nextSpaceType);
+
+    const { data, error: updateError } = await supabase
+      .from('folders')
+      .update({ space_type: resolvedSpaceType })
       .eq('id', folderId)
       .select()
       .single();
@@ -491,6 +534,7 @@ export function useFolders(user) {
     createFolders,
     createUnitsBatch,
     renameFolder,
+    updateFolderSpaceType,
     moveFolder,
     moveFolders,
     restoreFolderParents,

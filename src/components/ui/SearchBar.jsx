@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { FileText, Folder, Loader2, Search, X } from 'lucide-react';
 import { useSearch } from '../../hooks/useSearch';
 import { useLanguage } from '../../hooks/useLanguage';
-import { flattenFolderTree } from '../../utils/folderTree';
+import {
+  flattenFolderTree,
+  getRootFolder,
+  normalizeSpaceType,
+} from '../../utils/folderTree';
 
 function getSnippet(content, query) {
   if (!content) return '';
@@ -26,8 +30,12 @@ export default function SearchBar({ userId, folders, onSelectNote }) {
 
   const { results, searching } = useSearch(userId, query);
 
+  const flatFolders = flattenFolderTree(folders);
   const folderMap = new Map(
-    flattenFolderTree(folders).map((f) => [f.id, f.pathLabel || f.name])
+    flatFolders.map((f) => [f.id, f.pathLabel || f.name])
+  );
+  const rootByFolderId = new Map(
+    folders.map((f) => [f.id, getRootFolder(f.id, folders)])
   );
   const visibleResults = results.filter(
     (item) => !item.deleted_at && (!item.folder_id || folderMap.has(item.folder_id))
@@ -44,7 +52,7 @@ export default function SearchBar({ userId, folders, onSelectNote }) {
     return () => document.removeEventListener('mousedown', handleClickOutside);
   }, []);
 
-  // Atajo Ctrl+K o Cmd+K para enfocar el buscador
+  // Atajo Ctrl+K o Cmd+K y evento global para enfocar el buscador
   useEffect(() => {
     const handleKeyDown = (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -57,8 +65,16 @@ export default function SearchBar({ userId, folders, onSelectNote }) {
         inputRef.current?.blur();
       }
     };
+    const handleOpenSearch = () => {
+      inputRef.current?.focus();
+      setOpen(true);
+    };
     window.addEventListener('keydown', handleKeyDown);
-    return () => window.removeEventListener('keydown', handleKeyDown);
+    window.addEventListener('studynotes:open-search', handleOpenSearch);
+    return () => {
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('studynotes:open-search', handleOpenSearch);
+    };
   }, []);
 
   const handleSelect = (note) => {
@@ -117,6 +133,8 @@ export default function SearchBar({ userId, folders, onSelectNote }) {
             <ul className="space-y-0.5">
               {visibleResults.map((item) => {
                 const folderName = folderMap.get(item.folder_id) || t('search.folderFallback');
+                const rootSpace = rootByFolderId.get(item.folder_id) || null;
+                const rootSpaceType = normalizeSpaceType(rootSpace?.space_type);
                 const snippet = getSnippet(item.content, query.trim());
                 return (
                   <li key={item.id}>
@@ -126,14 +144,32 @@ export default function SearchBar({ userId, folders, onSelectNote }) {
                       className="flex w-full flex-col items-start rounded-lg px-2.5 py-2 text-left transition-colors hover:bg-neutral-100 dark:hover:bg-neutral-800"
                     >
                       <div className="flex w-full items-center justify-between gap-2">
-                        <span className="flex items-center gap-1.5 truncate text-xs font-medium text-neutral-900 dark:text-neutral-100">
+                        <span className="flex min-w-0 items-center gap-1.5 truncate text-xs font-medium text-neutral-900 dark:text-neutral-100">
                           <FileText className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
                           <span className="truncate">{item.title || t('common.untitled')}</span>
                         </span>
-                        <span className="inline-flex shrink-0 items-center gap-1 rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400">
-                          <Folder className="h-2.5 w-2.5" />
-                          {folderName}
-                        </span>
+                        {rootSpace ? (
+                          <span
+                            title={folderName}
+                            className={`inline-flex max-w-[44%] shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                              rootSpaceType === 'general'
+                                ? 'bg-neutral-100 text-neutral-600 dark:bg-[#222733] dark:text-neutral-300'
+                                : 'bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300'
+                            }`}
+                          >
+                            {rootSpace.icon && (
+                              <span className="shrink-0" aria-hidden="true">
+                                {rootSpace.icon}
+                              </span>
+                            )}
+                            <span className="truncate">{rootSpace.name}</span>
+                          </span>
+                        ) : (
+                          <span className="inline-flex shrink-0 items-center gap-1 rounded bg-neutral-100 px-1.5 py-0.5 text-[10px] text-neutral-500 dark:bg-neutral-800 dark:text-neutral-400">
+                            <Folder className="h-2.5 w-2.5" />
+                            {folderName}
+                          </span>
+                        )}
                       </div>
                       {snippet && (
                         <p className="mt-1 line-clamp-1 w-full text-[11px] text-neutral-500 dark:text-neutral-400">

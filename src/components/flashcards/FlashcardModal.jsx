@@ -59,28 +59,30 @@ export default function FlashcardModal({
   noteRefDatesById = {},
   targetNotesForAdd = [],
   targetCsvBody = null,
+  roundSize = MICRO_ROUND_SIZE,
   onMarkCard,
   onResetProgress,
   onAddCard,
 }) {
   const { t } = useLanguage();
   const today = toDateInputValue();
+  const initialRoundSize = Math.max(1, Number(roundSize) || MICRO_ROUND_SIZE);
 
   const [sessionCards, setSessionCards] = useState(cards);
   const [queue, setQueue] = useState(() =>
     selectInitialPendingCards(cards, statsByNoteId, noteRefDatesById, today).slice(
       0,
-      MICRO_ROUND_SIZE
+      initialRoundSize
     )
   );
   const [remainingPool, setRemainingPool] = useState(() =>
     selectInitialPendingCards(cards, statsByNoteId, noteRefDatesById, today).slice(
-      MICRO_ROUND_SIZE
+      initialRoundSize
     )
   );
   const [blockTotal, setBlockTotal] = useState(() =>
     Math.min(
-      MICRO_ROUND_SIZE,
+      initialRoundSize,
       selectInitialPendingCards(cards, statsByNoteId, noteRefDatesById, today).length
     )
   );
@@ -158,6 +160,10 @@ export default function FlashcardModal({
   const totalCount = sessionCards.length;
   const progressPercent =
     totalCount > 0 ? Math.round((upToDateCount / totalCount) * 100) : 0;
+  const currentPosition =
+    blockTotal > 0 && queue.length > 0
+      ? Math.min(blockTotal, Math.max(0, blockTotal - queue.length) + 1)
+      : 0;
 
   const frontContent = currentCard
     ? isReversed
@@ -461,10 +467,26 @@ export default function FlashcardModal({
                 {title || t('flashcards.defaultTitle')}
               </h2>
               <p className="text-[11px] text-neutral-500 dark:text-neutral-400">
-                {countLabel} · {t('flashcards.inRound', { count: queue.length })}
-                {remainingPool.length > 0
-                  ? ` · ${t('flashcards.inQueue', { count: remainingPool.length })}`
-                  : ''}
+                {currentCard && currentPosition > 0 ? (
+                  <>
+                    <span className="font-semibold text-neutral-700 dark:text-neutral-200">
+                      {t('flashcards.cardPosition', {
+                        current: currentPosition,
+                        total: blockTotal,
+                      })}
+                    </span>
+                    {remainingPool.length > 0
+                      ? ` · ${t('flashcards.inQueue', { count: remainingPool.length })}`
+                      : ''}
+                  </>
+                ) : (
+                  <>
+                    {countLabel} · {t('flashcards.inRound', { count: queue.length })}
+                    {remainingPool.length > 0
+                      ? ` · ${t('flashcards.inQueue', { count: remainingPool.length })}`
+                      : ''}
+                  </>
+                )}
               </p>
             </div>
           </div>

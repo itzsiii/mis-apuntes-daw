@@ -200,19 +200,17 @@ export default function WebPreviewPanel({
         </div>
       </div>
 
-      {/* Lienzo del iframe con sandbox estricto */}
+      {/* Lienzo del iframe con trama discreta en modo claro, marco suave en oscuro y sandbox estricto */}
       <div
-        className={`min-h-0 flex-1 overflow-auto ${
-          viewport === 'mobile'
-            ? 'flex justify-center bg-neutral-100 p-4 dark:bg-[#0D0F14]'
-            : 'bg-white'
+        className={`min-h-0 flex-1 overflow-auto bg-zinc-100 bg-[radial-gradient(#d4d4d8_1px,transparent_1px)] [background-size:14px_14px] p-3 dark:bg-[#111318] dark:bg-none ${
+          viewport === 'mobile' ? 'flex justify-center' : ''
         }`}
       >
         <div
           className={
             viewport === 'mobile'
-              ? 'h-full w-[375px] max-w-full overflow-hidden rounded-xl border border-neutral-300 bg-white shadow-md dark:border-[#2E3442]'
-              : 'h-full w-full bg-white'
+              ? 'h-full w-[375px] max-w-full overflow-hidden rounded-lg bg-white shadow-sm ring-1 ring-zinc-300/80 dark:border dark:border-zinc-700/60 dark:ring-0'
+              : 'h-full w-full overflow-hidden rounded-lg bg-white shadow-sm ring-1 ring-zinc-300/80 dark:border dark:border-zinc-700/60 dark:ring-0'
           }
         >
           <iframe

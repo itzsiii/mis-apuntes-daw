@@ -3,17 +3,22 @@ import {
   Check,
   CheckCircle2,
   ClipboardPaste,
-  Clock,
   FilePlus,
   Folder,
   FolderPlus,
   Layers,
   Play,
   RotateCcw,
+  Target,
 } from 'lucide-react';
 import { useLanguage } from '../../hooks/useLanguage';
 import { toDateInputValue } from '../../utils/dates';
-import { getWeeklyConsistency } from '../../utils/srs';
+import {
+  computeDailyGoalProgress,
+  DAILY_GOAL_OPTIONS,
+  DEFAULT_DAILY_GOAL,
+  getWeeklyConsistency,
+} from '../../utils/srs';
 
 function SubjectSummaryCard({
   item,
@@ -53,16 +58,20 @@ function SubjectSummaryCard({
           <button
             type="button"
             onClick={() => onStudyFolder?.(item)}
-            className="inline-flex items-center gap-1 rounded-lg bg-emerald-600/10 px-2.5 py-1.5 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-600 hover:text-white dark:bg-emerald-500/15 dark:text-emerald-300 dark:hover:bg-emerald-600 dark:hover:text-white"
+            className="inline-flex items-center gap-1 rounded-full border border-amber-200/80 bg-amber-100/80 px-2.5 py-1 text-[11px] font-semibold text-amber-800 transition-colors hover:bg-amber-200/80 dark:border-amber-700/40 dark:bg-amber-500/15 dark:text-amber-300 dark:hover:bg-amber-500/25"
           >
             <span>{t('today.subjectDue', { count: dueCount })}</span>
           </button>
         ) : totalCards > 0 ? (
-          <span className="inline-flex items-center gap-1 rounded-lg bg-neutral-100 px-2 py-1 text-[11px] font-medium text-neutral-500 dark:bg-[#111318] dark:text-neutral-400">
-            <Check className="h-3 w-3 text-emerald-500" />
-            <span>{t('today.subjectUpToDate')}</span>
+          <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200/70 bg-emerald-50 px-2.5 py-1 text-[11px] font-medium text-emerald-700 dark:border-emerald-800/50 dark:bg-emerald-950/40 dark:text-emerald-300">
+            <Check className="h-3 w-3 shrink-0 text-emerald-600 dark:text-emerald-400" />
+            <span>{t('today.subjectUpToDateCount', { count: totalCards })}</span>
           </span>
-        ) : null}
+        ) : (
+          <span className="inline-flex items-center rounded-full bg-neutral-100 px-2.5 py-1 text-[11px] font-medium text-neutral-500 dark:bg-[#111318] dark:text-neutral-400">
+            {t('today.subjectNoCards')}
+          </span>
+        )}
       </div>
     </div>
   );
@@ -72,6 +81,8 @@ export default function TodayReviewView({
   summary,
   studyDays = [],
   hasFolders,
+  dailyGoal = DEFAULT_DAILY_GOAL,
+  onChangeDailyGoal,
   onStartTodayReview,
   onReviewAllCards,
   onStudyFolder,
@@ -84,6 +95,11 @@ export default function TodayReviewView({
   const todayStr = toDateInputValue();
   const formattedToday = formatDate(todayStr, 'long');
   const weekly = getWeeklyConsistency(studyDays, lang);
+  const goalProgress = computeDailyGoalProgress(
+    summary.reviewedTodayCount,
+    summary.dueCount,
+    dailyGoal
+  );
 
   const nextUpcomingFormatted = summary.nextUpcomingReview
     ? formatDate(summary.nextUpcomingReview, 'long')
@@ -110,25 +126,71 @@ export default function TodayReviewView({
           </p>
         </header>
 
-        {/* Tarjeta principal de acción */}
+        {/* Tarjeta principal de Meta Diaria */}
         {summary.dueCount > 0 ? (
           <section className="rounded-2xl border border-emerald-200/90 bg-emerald-50/50 p-6 shadow-xs dark:border-emerald-900/60 dark:bg-[#15201D]">
             <div className="flex flex-col justify-between gap-5 sm:flex-row sm:items-center">
-              <div className="space-y-2">
-                <div className="inline-flex items-center gap-2 rounded-full bg-emerald-100/90 px-3 py-1 text-xs font-semibold text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300">
-                  <Clock className="h-3.5 w-3.5" />
-                  <span>
-                    {t('today.pendingSummary', {
-                      count: summary.dueCount,
-                      mins: summary.estimatedMinutes,
-                    })}
-                  </span>
+              <div className="min-w-0 flex-1 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-2 rounded-full bg-emerald-100/90 px-3 py-1 text-xs font-semibold text-emerald-800 dark:bg-emerald-950/80 dark:text-emerald-300">
+                    <Target className="h-3.5 w-3.5" />
+                    <span>
+                      {t('today.dailyGoalProgress', {
+                        reviewed: goalProgress.reviewedToday,
+                        goal: goalProgress.goal,
+                      })}
+                      {!goalProgress.goalReached && goalProgress.remainingMinutes > 0
+                        ? ` · ${t('today.dailyGoalRemainingMins', {
+                            mins: goalProgress.remainingMinutes,
+                          })}`
+                        : ` · ${t('today.dailyGoalDone')}`}
+                    </span>
+                  </div>
+
+                  {onChangeDailyGoal && (
+                    <div className="inline-flex items-center gap-1 rounded-lg border border-emerald-200/70 bg-white/80 p-0.5 text-[11px] dark:border-emerald-900/60 dark:bg-[#111318]">
+                      <span className="px-1.5 text-[10px] font-medium text-neutral-500 dark:text-neutral-400">
+                        {t('today.dailyGoalLabel')}
+                      </span>
+                      {DAILY_GOAL_OPTIONS.map((opt) => (
+                        <button
+                          key={opt}
+                          type="button"
+                          onClick={() => onChangeDailyGoal(opt)}
+                          aria-pressed={goalProgress.goal === opt}
+                          className={`rounded-md px-2 py-0.5 font-semibold transition-colors ${
+                            goalProgress.goal === opt
+                              ? 'bg-emerald-600 text-white dark:bg-emerald-500 dark:text-[#111318]'
+                              : 'text-neutral-600 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-[#E4E4E7]'
+                          }`}
+                        >
+                          {opt}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
+
+                <div className="h-2 w-full overflow-hidden rounded-full bg-emerald-200/70 dark:bg-emerald-950">
+                  <div
+                    className="h-full rounded-full bg-emerald-500 transition-all duration-300 dark:bg-emerald-400"
+                    style={{ width: `${goalProgress.progressPercent}%` }}
+                  />
+                </div>
+
                 <p className="text-xs leading-relaxed text-neutral-600 dark:text-neutral-300">
-                  {summary.folderSummaries
-                    .filter((item) => item.dueCount > 0)
-                    .map((item) => item.folder.name)
-                    .join(' · ') || t('today.subtitle')}
+                  <span className="font-medium text-neutral-700 dark:text-neutral-200">
+                    {t('today.totalQueueCaption', { count: summary.dueCount })}
+                  </span>
+                  {summary.folderSummaries.some((item) => item.dueCount > 0) && (
+                    <>
+                      {' · '}
+                      {summary.folderSummaries
+                        .filter((item) => item.dueCount > 0)
+                        .map((item) => item.folder.name)
+                        .join(' · ')}
+                    </>
+                  )}
                 </p>
               </div>
 
@@ -138,7 +200,15 @@ export default function TodayReviewView({
                 className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-emerald-700 dark:bg-emerald-600 dark:hover:bg-emerald-500"
               >
                 <Play className="h-4 w-4" />
-                <span>{t('today.startBtn')}</span>
+                <span>
+                  {goalProgress.goalReached
+                    ? t('today.startExtraRoundBtn', {
+                        count: goalProgress.sessionTargetCount,
+                      })
+                    : t('today.startGoalBtn', {
+                        count: goalProgress.sessionTargetCount,
+                      })}
+                </span>
               </button>
             </div>
           </section>

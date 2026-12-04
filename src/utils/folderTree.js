@@ -1,6 +1,13 @@
 export const MAX_FOLDER_DEPTH = 2; // 3 niveles: 0 (Curso), 1 (Asignatura), 2 (Unidad)
 
 /**
+ * Normaliza el tipo de espacio de una carpeta (`'study' | 'general'`).
+ */
+export function normalizeSpaceType(value) {
+  return value === 'general' ? 'general' : 'study';
+}
+
+/**
  * Formatea una carpeta para mostrar en rutas ("🎓 1º DAW").
  */
 export function formatFolderLabel(folder) {
@@ -407,4 +414,50 @@ export function getTrashedAncestorIds(
   }
 
   return chainToRestore;
+}
+
+/**
+ * Devuelve la carpeta raíz ancestra de `folderId` (o ella misma si ya es raíz).
+ */
+export function getRootFolder(folderId, folders = []) {
+  if (!folderId) return null;
+  const path = getFolderPath(folderId, folders);
+  return path[0] || null;
+}
+
+/**
+ * Devuelve el tipo de espacio efectivo (`'study' | 'general'`) heredado desde la
+ * carpeta raíz ancestra (por defecto `'study'`).
+ */
+export function getEffectiveSpaceType(folderId, folders = []) {
+  const root = getRootFolder(folderId, folders);
+  return normalizeSpaceType(root?.space_type);
+}
+
+const QUICK_NOTES_NAMES = new Set([
+  'notas rápidas',
+  'notas rapidas',
+  '📥 notas rápidas',
+  '📥 notas rapidas',
+  'quick notes',
+  '📥 quick notes',
+]);
+
+/**
+ * Indica si una carpeta raíz activa corresponde a la bandeja de Notas rápidas.
+ */
+export function isQuickNotesFolder(folder) {
+  if (!folder || folder.deleted_at || folder.parent_id) return false;
+  if (normalizeSpaceType(folder.space_type) !== 'general') return false;
+  const normalized = String(folder.name || '').trim().toLowerCase();
+  return QUICK_NOTES_NAMES.has(normalized);
+}
+
+/**
+ * Busca entre las carpetas activas la carpeta raíz de Notas rápidas (ES o EN).
+ */
+export function findQuickNotesFolder(folders = []) {
+  return (
+    folders.find((f) => !f?.deleted_at && isQuickNotesFolder(f)) || null
+  );
 }

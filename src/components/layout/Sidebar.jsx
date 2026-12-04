@@ -1,15 +1,19 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  Archive,
   BookOpen,
   CalendarCheck2,
   CheckSquare,
   ChevronsLeft,
   ClipboardPaste,
+  FileText,
   FolderInput,
   FolderPlus,
+  Home,
   Loader2,
   LogOut,
   Plus,
+  SquarePen,
   Trash2,
   X,
 } from 'lucide-react';
@@ -50,9 +54,11 @@ export default function Sidebar({
   activeNoteId,
   strictPrefs = {},
   onToggleStrictMode,
-  isTodayView = false,
+  activeView = 'home',
   todayDueCount = 0,
+  onSelectHome,
   onSelectToday,
+  onQuickNote,
   onToggleExpand,
   onExpandFolder,
   onSelectNote,
@@ -60,6 +66,7 @@ export default function Sidebar({
   onCreateSubfolder,
   onCreateUnitsBatch,
   onRenameFolder,
+  onToggleSpaceType,
   onDeleteFolder,
   onRequestMoveFolder,
   onCreateNote,
@@ -85,10 +92,13 @@ export default function Sidebar({
   onCancelSelection,
   trashCount = 0,
   onOpenTrash,
+  canExportZip = false,
+  onExportZip,
 }) {
   const { t } = useLanguage();
   const [addingFolder, setAddingFolder] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
+  const [newSpaceType, setNewSpaceType] = useState('study');
   const [submittingFolder, setSubmittingFolder] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState(loadSidebarWidth);
   const [isResizing, setIsResizing] = useState(false);
@@ -156,8 +166,10 @@ export default function Sidebar({
 
     setSubmittingFolder(true);
     try {
-      await onCreateFolder(trimmed);
+      const icon = newSpaceType === 'general' ? '📝' : '📚';
+      await onCreateFolder(trimmed, icon, newSpaceType);
       setNewFolderName('');
+      setNewSpaceType('study');
       setAddingFolder(false);
     } finally {
       setSubmittingFolder(false);
@@ -167,6 +179,8 @@ export default function Sidebar({
   const selectedCount =
     (selectedFolderIds?.size || 0) + (selectedNoteIds?.size || 0);
   const todayBadgeText = todayDueCount > 99 ? '99+' : String(todayDueCount);
+  const isHomeView = activeView === 'home';
+  const isTodayView = activeView === 'today';
 
   const sidebarContent = (
     <aside
@@ -196,8 +210,34 @@ export default function Sidebar({
         </button>
       </div>
 
-      {/* Acciones rápidas: Hoy + Importar / Pegar */}
+      {/* Acciones rápidas: + Nota rápida, Inicio, Hoy e Importar / Pegar */}
       <div className="px-3 pt-3 pb-2">
+        {onQuickNote && (
+          <button
+            type="button"
+            onClick={() => onQuickNote()}
+            className="mb-2 flex w-full items-center justify-center gap-2 rounded-lg bg-neutral-900 px-3 py-2 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-neutral-800 dark:bg-[#E4E4E7] dark:text-[#111318] dark:hover:bg-white"
+          >
+            <SquarePen className="h-3.5 w-3.5" />
+            <span>{t('sidebar.quickNote')}</span>
+          </button>
+        )}
+
+        <button
+          type="button"
+          onClick={() => onSelectHome?.()}
+          className={`mb-1 flex w-full items-center justify-between rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
+            isHomeView
+              ? 'bg-neutral-900 text-white shadow-xs dark:bg-[#242936] dark:text-[#E4E4E7]'
+              : 'text-neutral-700 hover:bg-neutral-200/60 dark:text-neutral-300 dark:hover:bg-[#222733]'
+          }`}
+        >
+          <span className="flex items-center gap-2">
+            <Home className="h-3.5 w-3.5" />
+            <span>{t('sidebar.home')}</span>
+          </span>
+        </button>
+
         <button
           type="button"
           onClick={() => onSelectToday?.()}
@@ -277,35 +317,64 @@ export default function Sidebar({
         </div>
 
         {addingFolder && (
-          <form onSubmit={handleCreateFolderSubmit} className="mb-2 flex items-center gap-1">
-            <input
-              ref={folderInputRef}
-              id="new-folder-input"
-              name="newFolderName"
-              type="text"
-              value={newFolderName}
-              onChange={(e) => setNewFolderName(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === 'Escape') {
-                  setAddingFolder(false);
-                  setNewFolderName('');
-                }
-              }}
-              placeholder={t('sidebar.folderPlaceholder')}
-              className="min-w-0 flex-1 rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-xs text-neutral-900 placeholder-neutral-400 focus:border-neutral-500 focus:outline-none dark:border-[#2E3442] dark:bg-[#111318] dark:text-[#E4E4E7]"
-            />
-            <button
-              type="submit"
-              disabled={submittingFolder || !newFolderName.trim()}
-              className="rounded-md bg-neutral-900 p-1.5 text-white transition-colors hover:bg-neutral-800 disabled:opacity-50 dark:bg-[#E4E4E7] dark:text-[#111318]"
-              aria-label={t('sidebar.confirmFolder')}
-            >
-              {submittingFolder ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-              ) : (
-                <Plus className="h-3.5 w-3.5" />
-              )}
-            </button>
+          <form onSubmit={handleCreateFolderSubmit} className="mb-2 space-y-1.5 rounded-lg border border-neutral-200/80 bg-white/70 p-2 dark:border-[#2A303E] dark:bg-[#13161D]">
+            <div className="flex items-center gap-1">
+              <input
+                ref={folderInputRef}
+                id="new-folder-input"
+                name="newFolderName"
+                type="text"
+                value={newFolderName}
+                onChange={(e) => setNewFolderName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setAddingFolder(false);
+                    setNewFolderName('');
+                  }
+                }}
+                placeholder={t('sidebar.folderPlaceholder')}
+                className="min-w-0 flex-1 rounded-md border border-neutral-300 bg-white px-2.5 py-1 text-xs text-neutral-900 placeholder-neutral-400 focus:border-neutral-500 focus:outline-none dark:border-[#2E3442] dark:bg-[#111318] dark:text-[#E4E4E7]"
+              />
+              <button
+                type="submit"
+                disabled={submittingFolder || !newFolderName.trim()}
+                className="rounded-md bg-neutral-900 p-1.5 text-white transition-colors hover:bg-neutral-800 disabled:opacity-50 dark:bg-[#E4E4E7] dark:text-[#111318]"
+                aria-label={t('sidebar.confirmFolder')}
+              >
+                {submittingFolder ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Plus className="h-3.5 w-3.5" />
+                )}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-1 rounded-md bg-neutral-100 p-0.5 text-[11px] dark:bg-[#111318]">
+              <button
+                type="button"
+                onClick={() => setNewSpaceType('study')}
+                className={`inline-flex items-center justify-center gap-1 rounded py-1 font-medium transition-colors ${
+                  newSpaceType === 'study'
+                    ? 'bg-white text-neutral-900 shadow-2xs dark:bg-[#242936] dark:text-[#E4E4E7]'
+                    : 'text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-[#E4E4E7]'
+                }`}
+              >
+                <BookOpen className="h-3 w-3" />
+                <span>{t('sidebar.spaceTypeStudy')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setNewSpaceType('general')}
+                className={`inline-flex items-center justify-center gap-1 rounded py-1 font-medium transition-colors ${
+                  newSpaceType === 'general'
+                    ? 'bg-white text-neutral-900 shadow-2xs dark:bg-[#242936] dark:text-[#E4E4E7]'
+                    : 'text-neutral-500 hover:text-neutral-800 dark:text-neutral-400 dark:hover:text-[#E4E4E7]'
+                }`}
+              >
+                <FileText className="h-3 w-3" />
+                <span>{t('sidebar.spaceTypeGeneral')}</span>
+              </button>
+            </div>
           </form>
         )}
       </div>
@@ -340,6 +409,7 @@ export default function Sidebar({
             onCreateSubfolder={onCreateSubfolder}
             onCreateUnitsBatch={onCreateUnitsBatch}
             onRenameFolder={onRenameFolder}
+            onToggleSpaceType={onToggleSpaceType}
             onRequestMoveFolder={onRequestMoveFolder}
             onDeleteFolder={onDeleteFolder}
             onRenameNote={onRenameNote}
@@ -404,8 +474,26 @@ export default function Sidebar({
         </div>
       )}
 
-      {/* Pie con Papelera + Sesión de usuario */}
-      <div className="shrink-0 space-y-2 border-t border-neutral-200/80 p-3 dark:border-[#262A35]">
+      {/* Pie con Exportar copia (.zip) + Papelera + Sesión de usuario */}
+      <div className="shrink-0 space-y-1.5 border-t border-neutral-200/80 p-3 dark:border-[#262A35]">
+        {onExportZip && (
+          <button
+            type="button"
+            disabled={!canExportZip}
+            onClick={() => {
+              onExportZip();
+              if (isMobile) onClose?.();
+            }}
+            title={t('sidebar.exportZipTitle')}
+            className="flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-xs font-medium text-neutral-600 transition-colors hover:bg-neutral-200/60 hover:text-neutral-900 disabled:cursor-not-allowed disabled:opacity-45 dark:text-neutral-400 dark:hover:bg-[#222733] dark:hover:text-[#E4E4E7]"
+          >
+            <span className="flex items-center gap-2">
+              <Archive className="h-3.5 w-3.5" />
+              <span>{t('sidebar.exportZip')}</span>
+            </span>
+          </button>
+        )}
+
         {onOpenTrash && (
           <button
             type="button"

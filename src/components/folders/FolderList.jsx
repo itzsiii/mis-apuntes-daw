@@ -36,6 +36,7 @@ export default function FolderList({
   onCreateSubfolder,
   onCreateUnitsBatch,
   onRenameFolder,
+  onToggleSpaceType,
   onRequestMoveFolder,
   onDeleteFolder,
   onRenameNote,
@@ -99,6 +100,7 @@ export default function FolderList({
           onCreateSubfolder={onCreateSubfolder}
           onCreateUnitsBatch={onCreateUnitsBatch}
           onRenameFolder={onRenameFolder}
+          onToggleSpaceType={onToggleSpaceType}
           onRequestMoveFolder={onRequestMoveFolder}
           onDeleteFolder={onDeleteFolder}
           onRenameNote={onRenameNote}

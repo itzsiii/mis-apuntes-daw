@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { AlertCircle, Plus, X } from 'lucide-react';
 import { useAuth } from '../hooks/useAuth';
 import { useLanguage } from '../hooks/useLanguage';
@@ -9,6 +10,7 @@ import { useAutoSave } from '../hooks/useAutoSave';
 import AppLayout from '../components/layout/AppLayout';
 import EditorView from '../components/editor/EditorView';
 import NoteHistoryModal from '../components/editor/NoteHistoryModal';
+import HomeHubView from '../components/dashboard/HomeHubView';
 import TodayReviewView from '../components/dashboard/TodayReviewView';
 import ConfirmModal from '../components/ui/ConfirmModal';
 import MoveTargetModal from '../components/folders/MoveTargetModal';
@@ -33,13 +35,17 @@ import {
   getExamQuestionsForNotes,
 } from '../utils/generateAutoExam';
 import { getDawTemplate } from '../utils/seedData';
+import { exportLibraryAsZip } from '../utils/exportZip';
 import { toDateInputValue } from '../utils/dates';
 import {
   buildTodayReviewSummary,
+  computeDailyGoalProgress,
   computeNextCardStat,
+  loadDailyGoal,
   loadStudyDays,
   normalizeNoteStatsMap,
   recordStudyDay,
+  saveDailyGoal,
 } from '../utils/srs';
 import {
   loadExpandedFolders,
@@ -48,6 +54,8 @@ import {
   saveFolderStrictPrefs,
 } from '../utils/studyCounts';
 import {
+  findQuickNotesFolder,
+  getEffectiveSpaceType,
   getFolderPath,
   getSubtreeFolderIds,
   getTrashedAncestorIds,
@@ -65,11 +73,14 @@ import {
 
 export default function DashboardPage() {
   const { user, signOut } = useAuth();
+  const navigate = useNavigate();
   const { t, lang } = useLanguage();
   const { showToast } = useToast();
   const userId = user?.id || null;
 
   const [activeNoteId, setActiveNoteId] = useState(null);
+  const [activeView, setActiveView] = useState('home'); // 'home' | 'today' | 'note'
+  const [quickEditRequest, setQuickEditRequest] = useState(null);
   const activeNoteIdRef = useRef(activeNoteId);
   const hasPendingSaveForNoteRef = useRef(() => false);
   useEffect(() => {
@@ -151,6 +162,27 @@ export default function DashboardPage() {
     setStudyActivity({ userId, days: nextDays });
   }, [userId]);
 
+  const [dailyGoalState, setDailyGoalState] = useState(() => ({
+    userId,
+    value: loadDailyGoal(userId),
+  }));
+
+  const dailyGoal = useMemo(
+    () =>
+      dailyGoalState.userId === userId
+        ? dailyGoalState.value
+        : loadDailyGoal(userId),
+    [dailyGoalState, userId]
+  );
+
+  const handleChangeDailyGoal = useCallback(
+    (nextGoal) => {
+      const saved = saveDailyGoal(userId, nextGoal);
+      setDailyGoalState({ userId, value: saved });
+    },
+    [userId]
+  );
+
   const {
     notes,
     trashedNotes,
@@ -184,6 +216,7 @@ export default function DashboardPage() {
     createFolders,
     createUnitsBatch,
     renameFolder,
+    updateFolderSpaceType,
     moveFolder,
     moveFolders,
     restoreFolderParents,
@@ -232,6 +265,28 @@ export default function DashboardPage() {
     () => (activeNote?.folder_id ? getFolderPath(activeNote.folder_id, folders) : []),
     [activeNote, folders]
   );
+
+  const activeSpaceType = useMemo(
+    () =>
+      activeNote?.folder_id
+        ? getEffectiveSpaceType(activeNote.folder_id, folders)
+        : 'study',
+    [activeNote, folders]
+  );
+
+  const firstStudyFolder = useMemo(
+    () =>
+      folders.find((f) => getEffectiveSpaceType(f.id, folders) === 'study') ||
+      folders[0] ||
+      null,
+    [folders]
+  );
+
+  const resolvedView = activeNote
+    ? 'note'
+    : activeView === 'today'
+      ? 'today'
+      : 'home';
 
   const effectiveFocusMode = Boolean(activeNote && focusMode);
   const showOnboarding =
@@ -318,15 +373,17 @@ export default function DashboardPage() {
 
   // Actualizar título de la pestaña del navegador
   useEffect(() => {
-    if (activeNote) {
+    if (resolvedView === 'note' && activeNote) {
       document.title = `${activeNote.title || t('common.untitled')} · ${t('app.name')}`;
-    } else {
+    } else if (resolvedView === 'today') {
       document.title = `${t('sidebar.today')} · ${t('app.name')}`;
+    } else {
+      document.title = `${t('sidebar.home')} · ${t('app.name')}`;
     }
     return () => {
       document.title = t('app.name');
     };
-  }, [activeNote, t]);
+  }, [resolvedView, activeNote, t]);
 
   const handleAutoSaved = useCallback(
     (saved) => {
@@ -348,7 +405,7 @@ export default function DashboardPage() {
     saveStatus,
     hasPendingSaveForNote,
     scheduleSave,
-    flushPending,
+    flush,
     cancelPending,
   } = useAutoSave({
     note: activeNote,
@@ -448,17 +505,30 @@ export default function DashboardPage() {
   const handleSelectNote = useCallback(
     (note) => {
       if (!note) return;
+      if (activeNoteIdRef.current && activeNoteIdRef.current !== note.id) {
+        flush();
+      }
+      setFocusMode(false);
       setActiveNoteId(note.id);
+      setActiveView('note');
       handleExpandFolder(note.folder_id);
     },
-    [handleExpandFolder]
+    [flush, handleExpandFolder]
   );
 
-  const handleSelectToday = useCallback(() => {
-    flushPending();
+  const handleSelectHome = useCallback(() => {
+    flush();
     setFocusMode(false);
     setActiveNoteId(null);
-  }, [flushPending]);
+    setActiveView('home');
+  }, [flush]);
+
+  const handleSelectToday = useCallback(() => {
+    flush();
+    setFocusMode(false);
+    setActiveNoteId(null);
+    setActiveView('today');
+  }, [flush]);
 
   // --- Selección múltiple ---
   const handleToggleSelectionMode = useCallback(() => {
@@ -523,16 +593,31 @@ export default function DashboardPage() {
   }, [selectedFolderIds, selectedNoteIds, folders, notes]);
 
   // --- CRUD Carpetas y Apuntes ---
-  const handleCreateFolder = async (name, icon = '📁') => {
+  const handleCreateFolder = async (name, icon = '📁', spaceType = 'study') => {
     setActionError('');
     try {
-      const created = await createFolder({ name, icon, parentId: null });
+      const created = await createFolder({
+        name,
+        icon,
+        parentId: null,
+        spaceType,
+      });
       if (created) {
         updateExpandedFolders((prev) => new Set(prev).add(created.id));
       }
       return created;
     } catch (err) {
       setActionError(err.message || t('errors.createFolder'));
+      throw err;
+    }
+  };
+
+  const handleToggleSpaceType = async (folderId, nextSpaceType) => {
+    setActionError('');
+    try {
+      await updateFolderSpaceType(folderId, nextSpaceType);
+    } catch (err) {
+      setActionError(err.message || t('errors.spaceType'));
       throw err;
     }
   };
@@ -606,12 +691,57 @@ export default function DashboardPage() {
       const targetFolderId = folderId || folders[0]?.id;
       if (!targetFolderId) return;
 
-      flushPending();
+      flush();
       const created = await createNote(targetFolderId, t('note.newDefault'));
       if (created) {
         handleExpandFolder(targetFolderId);
         setFocusMode(false);
         setActiveNoteId(created.id);
+        setActiveView('note');
+        if (window.innerWidth < 1024) {
+          setSidebarOpen(false);
+        }
+      }
+    } catch (err) {
+      setActionError(err.message || t('errors.createNote'));
+    } finally {
+      creatingNoteLockRef.current = false;
+    }
+  };
+
+  const handleCreateQuickNote = async () => {
+    if (creatingNoteLockRef.current) return;
+    creatingNoteLockRef.current = true;
+    setActionError('');
+    try {
+      flush();
+      let quickFolder = findQuickNotesFolder(folders);
+      let nextFoldersSource = folders;
+
+      if (!quickFolder) {
+        quickFolder = await createFolder({
+          name: t('sidebar.quickNotesFolderName'),
+          icon: '📥',
+          parentId: null,
+          spaceType: 'general',
+        });
+        if (!quickFolder) return;
+        nextFoldersSource = [
+          ...folders.filter((f) => f.id !== quickFolder.id),
+          quickFolder,
+        ];
+      }
+
+      const created = await createNote(quickFolder.id, t('note.newDefault'), {
+        noteDate: toDateInputValue(),
+        content: '',
+      });
+      if (created) {
+        handleExpandFolder(quickFolder.id, nextFoldersSource);
+        setFocusMode(false);
+        setActiveNoteId(created.id);
+        setActiveView('note');
+        setQuickEditRequest({ noteId: created.id, token: Date.now() });
         if (window.innerWidth < 1024) {
           setSidebarOpen(false);
         }
@@ -650,6 +780,7 @@ export default function DashboardPage() {
     if (activeNoteRef.current && subtreeSet.has(activeNoteRef.current.folder_id)) {
       setFocusMode(false);
       setActiveNoteId(null);
+      setActiveView('home');
     }
 
     try {
@@ -707,6 +838,7 @@ export default function DashboardPage() {
     if (activeNoteIdRef.current === note.id) {
       setFocusMode(false);
       setActiveNoteId(null);
+      setActiveView('home');
     }
 
     try {
@@ -766,6 +898,7 @@ export default function DashboardPage() {
     ) {
       setFocusMode(false);
       setActiveNoteId(null);
+      setActiveView('home');
     }
 
     try {
@@ -1099,7 +1232,9 @@ export default function DashboardPage() {
   );
 
   const handleSignOut = async () => {
-    flushPending();
+    await flush();
+    // Salir al inicio público antes de cerrar sesión para evitar el rebote a /login
+    navigate('/', { replace: true });
     await signOut();
   };
 
@@ -1139,7 +1274,10 @@ export default function DashboardPage() {
         content: template.welcome.content,
       });
       updateExpandedFolders(new Set([courseFolder.id, firstSubject.id]));
-      if (welcome) setActiveNoteId(welcome.id);
+      if (welcome) {
+        setActiveNoteId(welcome.id);
+        setActiveView('note');
+      }
     } else {
       updateExpandedFolders(new Set([courseFolder.id]));
     }
@@ -1265,14 +1403,26 @@ export default function DashboardPage() {
 
   const handleStartTodayReview = useCallback(() => {
     if (todaySummary.dueCards.length === 0) return;
+    const { sessionTargetCount } = computeDailyGoalProgress(
+      todaySummary.reviewedTodayCount,
+      todaySummary.dueCount,
+      dailyGoal
+    );
     setFlashcardSession({
       sessionKey: `today-${Date.now()}`,
       mode: 'today',
       title: t('today.flashcardsTitle'),
       initialCards: todaySummary.dueCards,
       targetBlockRef: null,
+      roundSize: sessionTargetCount || 10,
     });
-  }, [todaySummary.dueCards, t]);
+  }, [
+    todaySummary.dueCards,
+    todaySummary.reviewedTodayCount,
+    todaySummary.dueCount,
+    dailyGoal,
+    t,
+  ]);
 
   const handleReviewAllTodayCards = useCallback(() => {
     const seenIds = new Set();
@@ -1564,18 +1714,19 @@ export default function DashboardPage() {
 
   const handleSaveScannedNote = useCallback(
     async ({ folderId, title, content, noteDate }) => {
-      flushPending();
+      flush();
       const created = await createNote(folderId, title, { content, noteDate });
       if (created) {
         handleExpandFolder(folderId);
         setFocusMode(false);
         setActiveNoteId(created.id);
+        setActiveView('note');
         if (window.innerWidth < 1024) {
           setSidebarOpen(false);
         }
       }
     },
-    [createNote, flushPending, handleExpandFolder]
+    [createNote, flush, handleExpandFolder]
   );
 
   const handleOpenFirstFolderNote = useCallback(
@@ -1584,13 +1735,66 @@ export default function DashboardPage() {
       const subtreeSet = new Set(getSubtreeFolderIds(folderId, folders));
       const firstNote = notes.find((n) => subtreeSet.has(n.folder_id));
       if (firstNote) {
+        if (activeNoteIdRef.current && activeNoteIdRef.current !== firstNote.id) {
+          flush();
+        }
+        setFocusMode(false);
         setActiveNoteId(firstNote.id);
+        setActiveView('note');
       } else {
         setSidebarOpen(true);
       }
     },
-    [folders, notes, handleExpandFolder]
+    [folders, notes, flush, handleExpandFolder]
   );
+
+  const handleOpenSpace = useCallback(
+    (folder) => {
+      if (!folder) return;
+      handleExpandFolder(folder.id);
+      const subtreeSet = new Set(getSubtreeFolderIds(folder.id, folders));
+      const spaceNotes = notes
+        .filter((n) => subtreeSet.has(n.folder_id))
+        .sort((a, b) => {
+          const ta = String(a.updated_at || a.created_at || '');
+          const tb = String(b.updated_at || b.created_at || '');
+          return ta < tb ? 1 : ta > tb ? -1 : 0;
+        });
+
+      if (spaceNotes.length > 0) {
+        if (
+          activeNoteIdRef.current &&
+          activeNoteIdRef.current !== spaceNotes[0].id
+        ) {
+          flush();
+        }
+        setFocusMode(false);
+        setActiveNoteId(spaceNotes[0].id);
+        setActiveView('note');
+        if (window.innerWidth < 1024) {
+          setSidebarOpen(false);
+        }
+      } else {
+        setSidebarOpen(true);
+      }
+    },
+    [folders, notes, flush, handleExpandFolder]
+  );
+
+  const handleExportLibraryZip = useCallback(async () => {
+    await flush();
+    const { count } = exportLibraryAsZip(folders, notes, {
+      fallbackTitle: t('common.untitled'),
+    });
+    showToast({
+      message: t('toast.exportedZip', { count }),
+      variant: 'info',
+    });
+  }, [flush, folders, notes, showToast, t]);
+
+  const handleOpenSearchBar = useCallback(() => {
+    window.dispatchEvent(new Event('studynotes:open-search'));
+  }, []);
 
   const displayedError =
     actionError ||
@@ -1620,9 +1824,11 @@ export default function DashboardPage() {
           activeNoteId: activeNote?.id,
           strictPrefs,
           onToggleStrictMode: handleToggleStrictMode,
-          isTodayView: !activeNote,
+          activeView: resolvedView,
           todayDueCount: todaySummary.dueCount,
+          onSelectHome: handleSelectHome,
           onSelectToday: handleSelectToday,
+          onQuickNote: handleCreateQuickNote,
           onToggleExpand: handleToggleExpand,
           onExpandFolder: handleExpandFolder,
           onSelectNote: handleSelectNote,
@@ -1630,6 +1836,7 @@ export default function DashboardPage() {
           onCreateSubfolder: handleCreateSubfolder,
           onCreateUnitsBatch: handleCreateUnitsBatch,
           onRenameFolder: handleRenameFolder,
+          onToggleSpaceType: handleToggleSpaceType,
           onRequestMoveFolder: (folder) =>
             setMoveTargetState({ mode: 'folder', item: folder }),
           onDeleteFolder: handleTrashFolder,
@@ -1657,6 +1864,8 @@ export default function DashboardPage() {
           onCancelSelection: clearSelection,
           trashCount,
           onOpenTrash: () => setTrashModalOpen(true),
+          canExportZip: notes.length > 0,
+          onExportZip: handleExportLibraryZip,
         }}
         topbarProps={{
           activeNote,
@@ -1684,13 +1893,16 @@ export default function DashboardPage() {
           )}
 
           <div className="min-h-0 flex-1">
-            {activeNote ? (
+            {resolvedView === 'note' && activeNote ? (
               <EditorView
                 note={activeNote}
                 folderPath={activeFolderPath}
+                spaceType={activeSpaceType}
                 strictFolderMode={Boolean(strictPrefs?.[activeNote.folder_id])}
                 focusMode={effectiveFocusMode}
+                quickEditRequest={quickEditRequest}
                 onToggleFocusMode={() => setFocusMode((prev) => !prev)}
+                onAutoCollapseSidebar={() => setSidebarOpen(false)}
                 onChangeTitle={handleChangeTitle}
                 onChangeContent={handleChangeContent}
                 onChangeDate={handleChangeDate}
@@ -1706,23 +1918,40 @@ export default function DashboardPage() {
                 }
                 onDeleteNote={handleTrashNote}
               />
-            ) : (
+            ) : resolvedView === 'today' ? (
               <TodayReviewView
                 summary={todaySummary}
                 studyDays={studyDays}
                 hasFolders={folders.length > 0}
+                dailyGoal={dailyGoal}
+                onChangeDailyGoal={handleChangeDailyGoal}
                 onStartTodayReview={handleStartTodayReview}
                 onReviewAllCards={handleReviewAllTodayCards}
                 onStudyFolder={(item) => handleStudyFolderFlashcards(item.folder)}
                 onOpenFirstFolderNote={handleOpenFirstFolderNote}
-                onScanNotes={() => handleOpenScanModal(folders[0]?.id || null)}
+                onScanNotes={() => handleOpenScanModal(firstStudyFolder?.id || null)}
                 onCreateNote={
-                  folders.length > 0 ? () => handleCreateNote(folders[0].id) : null
+                  firstStudyFolder
+                    ? () => handleCreateNote(firstStudyFolder.id)
+                    : null
                 }
                 onCreateFolder={() => {
                   setSidebarOpen(true);
                   setCreatingFolderRequest(true);
                 }}
+              />
+            ) : (
+              <HomeHubView
+                folders={folders}
+                notes={notes}
+                todaySummary={todaySummary}
+                dailyGoal={dailyGoal}
+                onOpenSearch={handleOpenSearchBar}
+                onSelectNote={handleSelectNote}
+                onOpenSpace={handleOpenSpace}
+                onCreateNoteInSpace={handleCreateNote}
+                onStartTodayReview={handleStartTodayReview}
+                onOpenToday={handleSelectToday}
               />
             )}
           </div>
@@ -1820,6 +2049,7 @@ export default function DashboardPage() {
           noteRefDatesById={noteRefDatesById}
           targetNotesForAdd={targetNotesForAdd}
           targetCsvBody={flashcardSession.targetBlockRef}
+          roundSize={flashcardSession.roundSize}
           onMarkCard={handleMarkFlashcard}
           onResetProgress={handleResetFlashcards}
           onAddCard={handleAddFlashcard}

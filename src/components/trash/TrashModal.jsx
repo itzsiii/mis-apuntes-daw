@@ -11,7 +11,9 @@ import {
 import { useLanguage } from '../../hooks/useLanguage';
 import {
   getFolderPathLabel,
+  getRootFolder,
   getSubtreeFolderIds,
+  normalizeSpaceType,
 } from '../../utils/folderTree';
 
 const THIRTY_DAYS_MS = 30 * 24 * 60 * 60 * 1000;
@@ -60,6 +62,9 @@ export default function TrashModal({
       const parentPath = folder.parent_id
         ? getFolderPathLabel(folder.parent_id, combinedFolders)
         : '';
+      const rootSpace = folder.parent_id
+        ? getRootFolder(folder.id, combinedFolders) || folder
+        : folder;
       return {
         kind: 'folder',
         key: `folder-${folder.id}`,
@@ -69,6 +74,7 @@ export default function TrashModal({
         deletedAt: folder.deleted_at,
         daysLeft: computeDaysLeft(folder.deleted_at),
         locationLabel: parentPath || t('trash.rootPath'),
+        rootSpace,
         notesInside,
       };
     });
@@ -77,6 +83,9 @@ export default function TrashModal({
       const folderPath = note.folder_id
         ? getFolderPathLabel(note.folder_id, combinedFolders)
         : '';
+      const rootSpace = note.folder_id
+        ? getRootFolder(note.folder_id, combinedFolders)
+        : null;
       return {
         kind: 'note',
         key: `note-${note.id}`,
@@ -86,6 +95,7 @@ export default function TrashModal({
         deletedAt: note.deleted_at,
         daysLeft: computeDaysLeft(note.deleted_at),
         locationLabel: folderPath || t('trash.rootPath'),
+        rootSpace,
         notesInside: 0,
       };
     });
@@ -194,6 +204,20 @@ export default function TrashModal({
                               ? t('trash.folderType')
                               : t('trash.noteType')}
                           </span>
+                          {item.rootSpace && (
+                            <span
+                              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-medium ${
+                                normalizeSpaceType(item.rootSpace.space_type) === 'general'
+                                  ? 'bg-neutral-200/60 text-neutral-700 dark:bg-[#222733] dark:text-neutral-300'
+                                  : 'bg-blue-50 text-blue-700 dark:bg-blue-950/50 dark:text-blue-300'
+                              }`}
+                            >
+                              {item.rootSpace.icon && (
+                                <span aria-hidden="true">{item.rootSpace.icon}</span>
+                              )}
+                              <span>{item.rootSpace.name}</span>
+                            </span>
+                          )}
                           {item.kind === 'folder' && item.notesInside > 0 && (
                             <span className="text-[10px] text-neutral-500 dark:text-neutral-400">
                               {t('trash.includesNotes', { count: item.notesInside })}

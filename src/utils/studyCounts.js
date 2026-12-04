@@ -1,4 +1,4 @@
-import { getSubtreeFolderIds } from './folderTree.js';
+import { getEffectiveSpaceType, getSubtreeFolderIds } from './folderTree.js';
 import { parseFlashcardsFromContent } from './parseFlashcards.js';
 import { parseExamFromContent } from './parseExam.js';
 
@@ -125,6 +125,7 @@ export function getFolderStudyCounts(folderNotes, { strict = false } = {}) {
 
 /**
  * Contadores acumulados de tarjetas y preguntas para una carpeta y todos sus descendientes.
+ * Los espacios de tipo `'general'` omiten métricas de estudio para mantener un perfil limpio.
  */
 export function getFolderSubtreeStudyCounts(
   folderId,
@@ -133,6 +134,13 @@ export function getFolderSubtreeStudyCounts(
   { strict = false } = {}
 ) {
   const subtreeNotes = getFolderSubtreeNotes(folderId, allFolders, allNotes);
+  if (getEffectiveSpaceType(folderId, allFolders) !== 'study') {
+    return {
+      notesCount: subtreeNotes.length,
+      cards: 0,
+      questions: 0,
+    };
+  }
   return {
     notesCount: subtreeNotes.length,
     ...getFolderStudyCounts(subtreeNotes, { strict }),

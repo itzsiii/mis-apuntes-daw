@@ -107,8 +107,9 @@ export function useAutoSave({ note, onSaved, defaultTitle = 'Untitled', delay = 
       const toSave = pendingRef.current;
       pendingRef.current = null;
       syncDirtyFlag();
-      performSave(toSave);
+      return performSave(toSave);
     }
+    return Promise.resolve();
   }, [performSave, syncDirtyFlag]);
 
   /**
@@ -228,6 +229,7 @@ export function useAutoSave({ note, onSaved, defaultTitle = 'Untitled', delay = 
     hasUnsavedChanges,
     hasPendingSaveForNote,
     scheduleSave,
+    flush: flushPending,
     flushPending,
     cancelPending,
   };

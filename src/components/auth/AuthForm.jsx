@@ -1,5 +1,15 @@
 import { useState } from 'react';
-import { BookOpen, Loader2, Mail, Lock, AlertCircle, CheckCircle2 } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
+import {
+  AlertCircle,
+  BookOpen,
+  CheckCircle2,
+  Eye,
+  EyeOff,
+  Loader2,
+  Lock,
+  Mail,
+} from 'lucide-react';
 import { useAuth } from '../../hooks/useAuth';
 import { useLanguage } from '../../hooks/useLanguage';
 
@@ -20,14 +30,25 @@ const inputClass =
 export default function AuthForm() {
   const { signIn, signUp } = useAuth();
   const { t } = useLanguage();
-  const [mode, setMode] = useState('login'); // 'login' | 'register'
+  const [searchParams, setSearchParams] = useSearchParams();
+  // Sincroniza la pestaña activa con `?mode=register` / `/login`
+  const mode = searchParams.get('mode') === 'register' ? 'register' : 'login';
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
   const [infoMessage, setInfoMessage] = useState('');
 
   const isLogin = mode === 'login';
+
+  const switchMode = (nextMode) => {
+    setSearchParams(nextMode === 'register' ? { mode: 'register' } : {}, {
+      replace: true,
+    });
+    setError('');
+    setInfoMessage('');
+  };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
@@ -57,7 +78,7 @@ export default function AuthForm() {
           setError(mapAuthError(signUpError.message, t));
         } else if (data?.user && !data?.session) {
           setInfoMessage(t('auth.infoConfirmEmail'));
-          setMode('login');
+          setSearchParams({}, { replace: true });
           setPassword('');
         }
       }
@@ -66,12 +87,6 @@ export default function AuthForm() {
     } finally {
       setSubmitting(false);
     }
-  };
-
-  const switchMode = (nextMode) => {
-    setMode(nextMode);
-    setError('');
-    setInfoMessage('');
   };
 
   const tabClass = (active) =>
@@ -154,14 +169,28 @@ export default function AuthForm() {
             <input
               id="auth-password"
               name="password"
-              type="password"
+              type={showPassword ? 'text' : 'password'}
               autoComplete={isLogin ? 'current-password' : 'new-password'}
               required
               value={password}
               onChange={(e) => setPassword(e.target.value)}
               placeholder="••••••••"
-              className={inputClass}
+              className={`${inputClass} pr-10`}
             />
+            <button
+              type="button"
+              onClick={() => setShowPassword((prev) => !prev)}
+              title={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
+              aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
+              aria-pressed={showPassword}
+              className="absolute top-1/2 right-2.5 -translate-y-1/2 rounded p-1 text-neutral-400 transition-colors hover:text-neutral-700 dark:hover:text-neutral-200"
+            >
+              {showPassword ? (
+                <EyeOff className="h-4 w-4" />
+              ) : (
+                <Eye className="h-4 w-4" />
+              )}
+            </button>
           </div>
           {!isLogin && (
             <p className="mt-1 text-[11px] text-neutral-400 dark:text-neutral-500">

@@ -18,6 +18,7 @@ import {
   Minimize2,
   MoreVertical,
   Pencil,
+  Plus,
   Trash2,
   Zap,
 } from 'lucide-react';
@@ -60,9 +61,12 @@ function saveDesktopWebPreviewPref(isOpen) {
 export default function EditorView({
   note,
   folderPath = [],
+  spaceType = 'study',
   strictFolderMode = false,
   focusMode = false,
+  quickEditRequest = null,
   onToggleFocusMode,
+  onAutoCollapseSidebar,
   onChangeTitle,
   onChangeContent,
   onChangeDate,
@@ -79,7 +83,8 @@ export default function EditorView({
   const { t, lang, formatDate } = useLanguage();
 
   // Modo lectura por defecto en todos los dispositivos
-  const [viewMode, setViewMode] = useState('preview');
+  const [baseViewMode, setBaseViewMode] = useState('preview');
+  const [dismissedQuickToken, setDismissedQuickToken] = useState(null);
   const [convertToast, setConvertToast] = useState('');
   const [menuState, setMenuState] = useState(() => ({
     noteId: note?.id || null,
@@ -98,6 +103,22 @@ export default function EditorView({
   );
   const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
 
+  const isQuickEditForced = Boolean(
+    quickEditRequest?.token &&
+      quickEditRequest.noteId === note?.id &&
+      dismissedQuickToken !== quickEditRequest.token
+  );
+  const viewMode = isQuickEditForced ? 'edit' : baseViewMode;
+  const setViewMode = (updater) => {
+    if (quickEditRequest?.token && quickEditRequest.noteId === note?.id) {
+      setDismissedQuickToken(quickEditRequest.token);
+    }
+    setBaseViewMode((prev) => {
+      const current = isQuickEditForced ? 'edit' : prev;
+      return typeof updater === 'function' ? updater(current) : updater;
+    });
+  };
+
   const menuOpen = menuState.noteId === note?.id ? menuState.open : false;
   const setMenuOpen = (updater) => {
     setMenuState((prev) => {
@@ -112,7 +133,7 @@ export default function EditorView({
     const mobileMedia = window.matchMedia('(max-width: 1023px)');
     const handleMobileChange = (e) => {
       if (e.matches) {
-        setViewMode((prev) => (prev === 'split' ? 'preview' : prev));
+        setBaseViewMode((prev) => (prev === 'split' ? 'preview' : prev));
       }
     };
     mobileMedia.addEventListener('change', handleMobileChange);
@@ -132,6 +153,23 @@ export default function EditorView({
   const previewScrollRef = useRef(null);
   const titleInputRef = useRef(null);
   const menuRef = useRef(null);
+  const focusedQuickTokenRef = useRef(null);
+
+  useEffect(() => {
+    if (
+      quickEditRequest?.token &&
+      quickEditRequest.noteId === note?.id &&
+      focusedQuickTokenRef.current !== quickEditRequest.token
+    ) {
+      focusedQuickTokenRef.current = quickEditRequest.token;
+      const frame = window.requestAnimationFrame(() => {
+        titleInputRef.current?.focus();
+        titleInputRef.current?.select();
+      });
+      return () => window.cancelAnimationFrame(frame);
+    }
+    return undefined;
+  }, [quickEditRequest?.token, quickEditRequest?.noteId, note?.id]);
 
   useEffect(() => {
     if (previewScrollRef.current) {
@@ -192,9 +230,12 @@ export default function EditorView({
     ).length;
   }, [noteCards, note]);
 
+  const isStudySpace = spaceType !== 'general';
+  const effectiveStrictMode = strictFolderMode || !isStudySpace;
+
   const examInfo = useMemo(
-    () => getExamQuestionsForNote(note, lang, { strict: strictFolderMode }),
-    [note, lang, strictFolderMode]
+    () => getExamQuestionsForNote(note, lang, { strict: effectiveStrictMode }),
+    [note, lang, effectiveStrictMode]
   );
   const examQuestions = examInfo.questions;
 
@@ -211,6 +252,38 @@ export default function EditorView({
       ? desktopPreviewOpen
       : mobilePreviewOpen
     : false;
+
+  // En pantallas < 1536px con vista previa acoplada, colapsar automáticamente la barra lateral para dar aire
+  const prevDockedOpenRef = useRef(false);
+  const isDockedOpenRef = useRef(isDockedWebPreviewOpen);
+  useEffect(() => {
+    isDockedOpenRef.current = isDockedWebPreviewOpen;
+    const wasDocked = prevDockedOpenRef.current;
+    prevDockedOpenRef.current = isDockedWebPreviewOpen;
+    if (
+      !wasDocked &&
+      isDockedWebPreviewOpen &&
+      typeof window !== 'undefined' &&
+      window.innerWidth >= 1280 &&
+      window.innerWidth < 1536
+    ) {
+      onAutoCollapseSidebar?.();
+    }
+  }, [isDockedWebPreviewOpen, onAutoCollapseSidebar]);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return undefined;
+    const mediumWideMedia = window.matchMedia(
+      '(min-width: 1280px) and (max-width: 1535px)'
+    );
+    const handleCrossMedium = (e) => {
+      if (e.matches && isDockedOpenRef.current) {
+        onAutoCollapseSidebar?.();
+      }
+    };
+    mediumWideMedia.addEventListener('change', handleCrossMedium);
+    return () => mediumWideMedia.removeEventListener('change', handleCrossMedium);
+  }, [onAutoCollapseSidebar]);
 
   const handleToggleWebPreview = () => {
     if (!hasWebPreview) return;
@@ -446,6 +519,34 @@ export default function EditorView({
 
             {menuOpen && (
               <div className="absolute right-0 z-30 mt-1.5 w-60 rounded-xl border border-neutral-200 bg-white p-1.5 shadow-xl dark:border-[#2E3442] dark:bg-[#181B22]">
+                {onQuickAddCard && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onQuickAddCard();
+                    }}
+                    className={menuItemClass}
+                  >
+                    <Plus className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
+                    <span>{t('preview.addCardBtn')}</span>
+                  </button>
+                )}
+
+                {onQuickAddQuestion && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onQuickAddQuestion();
+                    }}
+                    className={menuItemClass}
+                  >
+                    <Plus className="h-3.5 w-3.5 shrink-0 text-blue-600 dark:text-blue-400" />
+                    <span>{t('preview.addQuestionBtn')}</span>
+                  </button>
+                )}
+
                 {onManageCards && (
                   <button
                     type="button"
@@ -460,7 +561,7 @@ export default function EditorView({
                   </button>
                 )}
 
-                {noteCards.length === 0 && !strictFolderMode && convertibleCount > 0 && (
+                {isStudySpace && noteCards.length === 0 && !strictFolderMode && convertibleCount > 0 && (
                   <button
                     type="button"
                     onClick={() => {
@@ -563,51 +664,33 @@ export default function EditorView({
             isDockedWebPreviewOpen ? 'w-full xl:w-[55%]' : 'flex-1'
           }`}
         >
-          {/* Migas de pan, título editable y fecha del apunte */}
-          <div className="shrink-0 border-b border-neutral-100 px-4 pt-4 pb-3 sm:px-8 dark:border-[#232732]">
-            {folderPath.length > 0 && (
-              <nav
-                aria-label="Breadcrumb"
-                className={`mb-2 flex flex-wrap items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400 ${
-                  viewMode !== 'split' ? 'mx-auto max-w-3xl' : ''
-                }`}
-              >
-                <FolderOpen className="mr-0.5 h-3.5 w-3.5 shrink-0 text-neutral-400" />
-                {folderPath.map((seg, idx) => (
-                  <span key={seg.id} className="inline-flex items-center gap-1">
-                    {idx > 0 && (
-                      <ChevronRight className="h-3 w-3 shrink-0 text-neutral-300 dark:text-neutral-600" />
-                    )}
-                    <span className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-medium text-neutral-600 dark:text-neutral-300">
-                      {seg.icon && <span aria-hidden="true">{seg.icon}</span>}
-                      <span>{seg.name}</span>
-                    </span>
-                  </span>
-                ))}
-              </nav>
-            )}
-
+          {/* Fila fina de metadatos (migas de pan + fecha) y título compacto */}
+          <div className="shrink-0 border-b border-neutral-100 px-4 pt-3.5 pb-3 sm:px-8 dark:border-[#232732]">
             <div
-              className={`flex flex-wrap items-center justify-between gap-3 ${
+              className={`mb-1.5 flex flex-wrap items-center justify-between gap-2 text-xs text-neutral-500 dark:text-neutral-400 ${
                 viewMode !== 'split' ? 'mx-auto max-w-3xl' : ''
               }`}
             >
-              {isReadOnly ? (
-                <h1 className="min-w-0 flex-1 text-2xl font-bold tracking-tight text-neutral-900 sm:text-3xl dark:text-zinc-100">
-                  {note.title || t('common.untitled')}
-                </h1>
+              {folderPath.length > 0 ? (
+                <nav
+                  aria-label="Breadcrumb"
+                  className="flex min-w-0 flex-wrap items-center gap-1"
+                >
+                  <FolderOpen className="mr-0.5 h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                  {folderPath.map((seg, idx) => (
+                    <span key={seg.id} className="inline-flex items-center gap-1">
+                      {idx > 0 && (
+                        <ChevronRight className="h-3 w-3 shrink-0 text-neutral-300 dark:text-neutral-600" />
+                      )}
+                      <span className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-medium text-neutral-600 dark:text-neutral-300">
+                        {seg.icon && <span aria-hidden="true">{seg.icon}</span>}
+                        <span>{seg.name}</span>
+                      </span>
+                    </span>
+                  ))}
+                </nav>
               ) : (
-                <input
-                  ref={titleInputRef}
-                  id="note-title-input"
-                  name="noteTitle"
-                  type="text"
-                  value={note.title ?? ''}
-                  onChange={(e) => onChangeTitle(e.target.value)}
-                  placeholder={t('editor.titlePlaceholder')}
-                  aria-label={t('editor.titleLabel')}
-                  className="min-w-[200px] flex-1 border-0 bg-transparent text-2xl font-bold tracking-tight text-neutral-900 placeholder-neutral-300 focus:outline-none sm:text-3xl dark:text-zinc-100 dark:placeholder-neutral-600"
-                />
+                <span />
               )}
 
               <div className="flex shrink-0 items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400">
@@ -623,10 +706,30 @@ export default function EditorView({
                     onChange={(e) => onChangeDate?.(e.target.value)}
                     aria-label={t('editor.dateLabel')}
                     title={t('editor.dateLabel')}
-                    className="rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1 text-xs text-neutral-700 transition-colors focus:border-neutral-400 focus:bg-white focus:outline-none dark:border-[#2E3442] dark:bg-[#181B22] dark:text-[#E4E4E7] dark:focus:border-slate-500"
+                    className="rounded-md border border-neutral-200 bg-neutral-50 px-2 py-0.5 text-xs text-neutral-700 transition-colors focus:border-neutral-400 focus:bg-white focus:outline-none dark:border-[#2E3442] dark:bg-[#181B22] dark:text-[#E4E4E7] dark:focus:border-slate-500"
                   />
                 )}
               </div>
+            </div>
+
+            <div className={viewMode !== 'split' ? 'mx-auto max-w-3xl' : ''}>
+              {isReadOnly ? (
+                <h1 className="w-full text-2xl font-bold leading-tight tracking-tight text-neutral-900 dark:text-zinc-100">
+                  {note.title || t('common.untitled')}
+                </h1>
+              ) : (
+                <input
+                  ref={titleInputRef}
+                  id="note-title-input"
+                  name="noteTitle"
+                  type="text"
+                  value={note.title ?? ''}
+                  onChange={(e) => onChangeTitle(e.target.value)}
+                  placeholder={t('editor.titlePlaceholder')}
+                  aria-label={t('editor.titleLabel')}
+                  className="w-full border-0 bg-transparent text-2xl font-bold leading-tight tracking-tight text-neutral-900 placeholder-neutral-300 focus:outline-none dark:text-zinc-100 dark:placeholder-neutral-600"
+                />
+              )}
             </div>
           </div>
 
@@ -652,7 +755,8 @@ export default function EditorView({
                   <MarkdownPreview
                     content={note.content ?? ''}
                     interactiveGames
-                    strictFolderMode={strictFolderMode}
+                    strictFolderMode={effectiveStrictMode}
+                    showEmptyStudyActions={isStudySpace}
                     showRaw={showRaw}
                     flashcardStats={note.flashcard_stats}
                     examStats={note.exam_stats}
@@ -686,7 +790,8 @@ export default function EditorView({
                     <MarkdownPreview
                       content={note.content ?? ''}
                       interactiveGames
-                      strictFolderMode={strictFolderMode}
+                      strictFolderMode={effectiveStrictMode}
+                      showEmptyStudyActions={isStudySpace}
                       showRaw={showRaw}
                       flashcardStats={note.flashcard_stats}
                       examStats={note.exam_stats}

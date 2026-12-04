@@ -1,5 +1,9 @@
 import { toDateInputValue } from './dates.js';
-import { flattenFolderTree, getSubtreeFolderIds } from './folderTree.js';
+import {
+  flattenFolderTree,
+  getEffectiveSpaceType,
+  getSubtreeFolderIds,
+} from './folderTree.js';
 import { normalizeForHash } from './hash.js';
 import { parseFlashcardsFromContent } from './parseFlashcards.js';
 
@@ -10,8 +14,12 @@ export const LEITNER_INTERVALS = {
   4: 21,
 };
 
+export const DEFAULT_DAILY_GOAL = 20;
+export const DAILY_GOAL_OPTIONS = [10, 20, 30];
+
 const DATE_YMD_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const ACTIVITY_STORAGE_PREFIX = 'studynotes-activity-';
+const DAILY_GOAL_STORAGE_PREFIX = 'studynotes-daily-goal-';
 
 /**
  * Suma `days` días a una fecha local YYYY-MM-DD.
@@ -177,15 +185,20 @@ function sortDueCards(cards) {
 
 /**
  * Construye el resumen global y jerárquico (Curso -> Asignatura -> Unidades) de tarjetas
- * pendientes para hoy sin duplicar apuntes ni tarjetas.
+ * pendientes para hoy sin duplicar apuntes ni tarjetas, limitado exclusivamente a espacios
+ * con `space_type === 'study'`.
  */
 export function buildTodayReviewSummary(folders = [], notes = [], today = toDateInputValue()) {
   const activeFolders = folders.filter((f) => f && !f.deleted_at);
+  const studyFolders = activeFolders.filter(
+    (f) => getEffectiveSpaceType(f.id, activeFolders) === 'study'
+  );
   const activeNotes = notes.filter((n) => n && !n.deleted_at);
-  const folderById = new Map(activeFolders.map((f) => [f.id, f]));
+  const folderById = new Map(studyFolders.map((f) => [f.id, f]));
   const directBuckets = new Map();
   const allDueCards = [];
   let totalCards = 0;
+  let reviewedTodayCount = 0;
   let nextUpcomingReview = null;
 
   const trackUpcoming = (dateStr, currentEarliest) => {
@@ -194,7 +207,7 @@ export function buildTodayReviewSummary(folders = [], notes = [], today = toDate
     return currentEarliest;
   };
 
-  for (const folder of activeFolders) {
+  for (const folder of studyFolders) {
     directBuckets.set(folder.id, {
       noteCount: 0,
       totalCards: 0,
@@ -211,6 +224,7 @@ export function buildTodayReviewSummary(folders = [], notes = [], today = toDate
     seenNoteIds.add(note.id);
 
     const folder = folderById.get(note.folder_id);
+    if (!folder) continue; // Excluir apuntes huérfanos o de espacios 'general'
     const bucket = directBuckets.get(note.folder_id);
     if (bucket) bucket.noteCount += 1;
 
@@ -227,6 +241,9 @@ export function buildTodayReviewSummary(folders = [], notes = [], today = toDate
       };
       const stat = getCardStat(stats, enrichedCard, refDate, today);
       totalCards += 1;
+      if (stat?.lastReviewed === today) {
+        reviewedTodayCount += 1;
+      }
       if (bucket) {
         bucket.totalCards += 1;
         bucket.allCards.push(enrichedCard);
@@ -249,11 +266,11 @@ export function buildTodayReviewSummary(folders = [], notes = [], today = toDate
     }
   }
 
-  const flatNodes = flattenFolderTree(activeFolders);
+  const flatNodes = flattenFolderTree(studyFolders);
   const summaryById = new Map();
 
   for (const node of flatNodes) {
-    const subtreeIds = getSubtreeFolderIds(node.id, activeFolders);
+    const subtreeIds = getSubtreeFolderIds(node.id, studyFolders);
     let noteCount = 0;
     let folderTotal = 0;
     let folderUpToDate = 0;
@@ -319,12 +336,81 @@ export function buildTodayReviewSummary(folders = [], notes = [], today = toDate
     totalCards,
     dueCards: sortedAllDue,
     dueCount,
+    reviewedTodayCount,
     upToDateCount: Math.max(0, totalCards - dueCount),
     estimatedMinutes,
     nextUpcomingReview,
     folderSummaries,
     courseGroups,
     standaloneSubjects,
+  };
+}
+
+/**
+ * Lee la meta diaria configurable (10 / 20 / 30) guardada para el usuario.
+ */
+export function loadDailyGoal(userId) {
+  if (typeof window === 'undefined') return DEFAULT_DAILY_GOAL;
+  try {
+    const key = `${DAILY_GOAL_STORAGE_PREFIX}${userId || 'default'}`;
+    const raw = Number(window.localStorage.getItem(key));
+    if (Number.isFinite(raw) && raw >= 1) {
+      return Math.round(raw);
+    }
+    return DEFAULT_DAILY_GOAL;
+  } catch {
+    return DEFAULT_DAILY_GOAL;
+  }
+}
+
+/**
+ * Guarda la meta diaria de tarjetas del usuario en localStorage.
+ */
+export function saveDailyGoal(userId, goal) {
+  const safeGoal = Math.max(1, Math.round(Number(goal) || DEFAULT_DAILY_GOAL));
+  if (typeof window === 'undefined') return safeGoal;
+  try {
+    const key = `${DAILY_GOAL_STORAGE_PREFIX}${userId || 'default'}`;
+    window.localStorage.setItem(key, String(safeGoal));
+  } catch {
+    // Ignorar errores de almacenamiento
+  }
+  return safeGoal;
+}
+
+/**
+ * Calcula el progreso hacia la meta diaria y el tamaño óptimo de la micro-ronda actual.
+ */
+export function computeDailyGoalProgress(
+  reviewedTodayCount = 0,
+  dueCount = 0,
+  dailyGoal = DEFAULT_DAILY_GOAL
+) {
+  const goal = Math.max(1, Math.round(Number(dailyGoal) || DEFAULT_DAILY_GOAL));
+  const reviewedToday = Math.max(0, Number(reviewedTodayCount) || 0);
+  const remainingForGoal = Math.max(0, goal - reviewedToday);
+  const sessionTargetCount =
+    dueCount > 0
+      ? Math.min(dueCount, remainingForGoal > 0 ? remainingForGoal : goal)
+      : 0;
+  const remainingMinutes =
+    sessionTargetCount > 0
+      ? Math.max(1, Math.round((sessionTargetCount * 12) / 60))
+      : 0;
+  const goalReached = reviewedToday >= goal;
+  const progressPercent = Math.min(
+    100,
+    Math.round((reviewedToday / goal) * 100)
+  );
+
+  return {
+    goal,
+    reviewedToday,
+    remainingForGoal,
+    sessionTargetCount,
+    remainingMinutes,
+    goalReached,
+    progressPercent,
   };
 }
 

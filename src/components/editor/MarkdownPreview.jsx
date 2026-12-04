@@ -74,6 +74,7 @@ export default function MarkdownPreview({
   allowHideAnswers = true,
   interactiveGames = false,
   strictFolderMode = false,
+  showEmptyStudyActions = true,
   showRaw = false,
   flashcardStats = null,
   examStats = null,
@@ -355,7 +356,8 @@ export default function MarkdownPreview({
       )}
 
       {/* Botones rápidos para crear la primera tarjeta o pregunta aunque no haya ninguna todavía */}
-      {interactiveGames &&
+      {showEmptyStudyActions &&
+        interactiveGames &&
         !showRaw &&
         (detectedCards.length === 0 || detectedQuestions.length === 0) &&
         (onQuickAddCard || onQuickAddQuestion) && (

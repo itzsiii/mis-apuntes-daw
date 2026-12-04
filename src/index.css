@@ -222,19 +222,21 @@
   border-top-color: #272b36;
 }
 
-/* Código inline */
+/* Código inline suave para lectura prolongada */
 .notion-markdown :not(pre) > code {
-  background-color: rgba(135, 131, 120, 0.14);
-  color: #c7254e;
-  padding: 0.15em 0.4em;
-  border-radius: 0.3rem;
+  background-color: #eef2ff;
+  color: #4338ca;
+  border: 1px solid rgba(199, 210, 254, 0.7);
+  padding: 0.12em 0.38em;
+  border-radius: 0.35rem;
   font-size: 0.86em;
   font-weight: 500;
 }
 
 .dark .notion-markdown :not(pre) > code {
-  background-color: rgba(255, 255, 255, 0.09);
-  color: #f472b6;
+  background-color: rgba(99, 102, 241, 0.1);
+  color: #a5b4fc;
+  border-color: rgba(129, 140, 248, 0.15);
 }
 
 /* Tablas estilizadas */
@@ -468,4 +470,42 @@
 
 .flashcard-face-back {
   transform: rotateY(180deg);
+}
+
+/* Landing: tarjeta volteable (demo de flashcards) */
+.flip-scene {
+  perspective: 1200px;
+}
+
+.flip-inner {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  transform-style: preserve-3d;
+  transition: transform 0.5s cubic-bezier(0.4, 0.2, 0.2, 1);
+}
+
+.flip-inner.is-flipped {
+  transform: rotateY(180deg);
+}
+
+.flip-face {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  backface-visibility: hidden;
+  -webkit-backface-visibility: hidden;
+}
+
+.flip-face-back {
+  transform: rotateY(180deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .flip-inner {
+    transition: none;
+  }
 }

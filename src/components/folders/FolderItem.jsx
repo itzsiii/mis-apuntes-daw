@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowUpDown,
+  BookOpen,
   Check,
   ChevronRight,
   ClipboardCheck,
   ClipboardPaste,
+  FileText,
   Folder,
   FolderInput,
   FolderOpen,
@@ -23,7 +25,10 @@ import {
   getFolderSubtreeStudyCounts,
   sortNotes,
 } from '../../utils/studyCounts';
-import { MAX_FOLDER_DEPTH } from '../../utils/folderTree';
+import {
+  getEffectiveSpaceType,
+  MAX_FOLDER_DEPTH,
+} from '../../utils/folderTree';
 import { useLanguage } from '../../hooks/useLanguage';
 
 export default function FolderItem({
@@ -51,6 +56,7 @@ export default function FolderItem({
   onCreateSubfolder,
   onCreateUnitsBatch,
   onRenameFolder,
+  onToggleSpaceType,
   onRequestMoveFolder,
   onDeleteFolder,
   onRenameNote,
@@ -76,7 +82,12 @@ export default function FolderItem({
 
   const isExpanded = expandedFolders.has(node.id);
   const isSelected = Boolean(selectedFolderIds?.has(node.id));
-  const strictMode = Boolean(strictPrefs?.[node.id]);
+  const spaceType = useMemo(
+    () => getEffectiveSpaceType(node.id, allFolders),
+    [node.id, allFolders]
+  );
+  const isStudySpace = spaceType === 'study';
+  const strictMode = isStudySpace && Boolean(strictPrefs?.[node.id]);
   const rawSortMode = sortPrefs?.[node.id];
   const sortMode =
     rawSortMode === 'date' ? 'date-desc' : rawSortMode || 'date-asc';
@@ -207,7 +218,8 @@ export default function FolderItem({
   };
 
   const canHaveSubfolders = node.depth < MAX_FOLDER_DEPTH;
-  const showBatchUnitsAction = node.depth === 1 && node.children.length === 0;
+  const showBatchUnitsAction =
+    isStudySpace && node.depth === 1 && node.children.length === 0;
 
   return (
     <div className="select-none">
@@ -331,37 +343,41 @@ export default function FolderItem({
 
                   {menuOpen && (
                     <div className="absolute right-0 z-30 mt-1 w-64 rounded-lg border border-neutral-200 bg-white p-1 shadow-lg dark:border-[#2E3442] dark:bg-[#181B22]">
-                      <button
-                        type="button"
-                        disabled={counts.cards === 0}
-                        onClick={(e) =>
-                          runAndClose(e, () => onStudyFolderFlashcards?.(node))
-                        }
-                        className={menuItemClass}
-                      >
-                        <span className="flex items-center gap-2">
-                          <Layers className="h-3 w-3 shrink-0" />
-                          <span>{t('folder.studyFlashcards')}</span>
-                        </span>
-                        {counts.cards > 0 && (
-                          <span className={countBadge}>{counts.cards}</span>
-                        )}
-                      </button>
+                      {isStudySpace && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={counts.cards === 0}
+                            onClick={(e) =>
+                              runAndClose(e, () => onStudyFolderFlashcards?.(node))
+                            }
+                            className={menuItemClass}
+                          >
+                            <span className="flex items-center gap-2">
+                              <Layers className="h-3 w-3 shrink-0" />
+                              <span>{t('folder.studyFlashcards')}</span>
+                            </span>
+                            {counts.cards > 0 && (
+                              <span className={countBadge}>{counts.cards}</span>
+                            )}
+                          </button>
 
-                      <button
-                        type="button"
-                        disabled={counts.questions === 0}
-                        onClick={(e) => runAndClose(e, () => onStartFolderExam?.(node))}
-                        className={menuItemClass}
-                      >
-                        <span className="flex items-center gap-2">
-                          <ClipboardCheck className="h-3 w-3 shrink-0" />
-                          <span>{t('folder.mockExam')}</span>
-                        </span>
-                        {counts.questions > 0 && (
-                          <span className={countBadge}>{counts.questions}</span>
-                        )}
-                      </button>
+                          <button
+                            type="button"
+                            disabled={counts.questions === 0}
+                            onClick={(e) => runAndClose(e, () => onStartFolderExam?.(node))}
+                            className={menuItemClass}
+                          >
+                            <span className="flex items-center gap-2">
+                              <ClipboardCheck className="h-3 w-3 shrink-0" />
+                              <span>{t('folder.mockExam')}</span>
+                            </span>
+                            {counts.questions > 0 && (
+                              <span className={countBadge}>{counts.questions}</span>
+                            )}
+                          </button>
+                        </>
+                      )}
 
                       <button
                         type="button"
@@ -436,32 +452,67 @@ export default function FolderItem({
                         </button>
                       ))}
 
-                      <div className="my-1 border-t border-neutral-100 dark:border-[#272B36]" />
+                      {isStudySpace && (
+                        <>
+                          <div className="my-1 border-t border-neutral-100 dark:border-[#272B36]" />
 
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          onToggleStrictMode?.(node.id);
-                        }}
-                        title={t('folder.strictModeHint')}
-                        aria-pressed={strictMode}
-                        className={menuItemClass}
-                      >
-                        <span className="flex items-center gap-2">
-                          <ShieldCheck className="h-3 w-3 shrink-0" />
-                          <span>{t('folder.strictMode')}</span>
-                        </span>
-                        <span
-                          className={`flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors ${
-                            strictMode
-                              ? 'justify-end bg-blue-600'
-                              : 'justify-start bg-neutral-300 dark:bg-neutral-700'
-                          }`}
-                        >
-                          <span className="h-3 w-3 rounded-full bg-white shadow-xs" />
-                        </span>
-                      </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onToggleStrictMode?.(node.id);
+                            }}
+                            title={t('folder.strictModeHint')}
+                            aria-pressed={strictMode}
+                            className={menuItemClass}
+                          >
+                            <span className="flex items-center gap-2">
+                              <ShieldCheck className="h-3 w-3 shrink-0" />
+                              <span>{t('folder.strictMode')}</span>
+                            </span>
+                            <span
+                              className={`flex h-4 w-7 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                                strictMode
+                                  ? 'justify-end bg-blue-600'
+                                  : 'justify-start bg-neutral-300 dark:bg-neutral-700'
+                              }`}
+                            >
+                              <span className="h-3 w-3 rounded-full bg-white shadow-xs" />
+                            </span>
+                          </button>
+                        </>
+                      )}
+
+                      {node.depth === 0 && onToggleSpaceType && (
+                        <>
+                          <div className="my-1 border-t border-neutral-100 dark:border-[#272B36]" />
+                          <button
+                            type="button"
+                            onClick={(e) =>
+                              runAndClose(e, () =>
+                                onToggleSpaceType(
+                                  node.id,
+                                  isStudySpace ? 'general' : 'study'
+                                )
+                              )
+                            }
+                            className={menuItemClass}
+                          >
+                            <span className="flex items-center gap-2">
+                              {isStudySpace ? (
+                                <FileText className="h-3 w-3 shrink-0" />
+                              ) : (
+                                <BookOpen className="h-3 w-3 shrink-0" />
+                              )}
+                              <span>
+                                {isStudySpace
+                                  ? t('folder.switchToGeneral')
+                                  : t('folder.switchToStudy')}
+                              </span>
+                            </span>
+                          </button>
+                        </>
+                      )}
 
                       <div className="my-1 border-t border-neutral-100 dark:border-[#272B36]" />
 
@@ -534,6 +585,7 @@ export default function FolderItem({
               onCreateSubfolder={onCreateSubfolder}
               onCreateUnitsBatch={onCreateUnitsBatch}
               onRenameFolder={onRenameFolder}
+              onToggleSpaceType={onToggleSpaceType}
               onRequestMoveFolder={onRequestMoveFolder}
               onDeleteFolder={onDeleteFolder}
               onRenameNote={onRenameNote}

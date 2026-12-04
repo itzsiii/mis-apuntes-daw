@@ -1,7 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Clock, History, Loader2, RotateCcw, X } from 'lucide-react';
+import { Clock, Code2, Eye, History, Loader2, RotateCcw, X } from 'lucide-react';
+import MarkdownPreview from './MarkdownPreview';
 import { useLanguage } from '../../hooks/useLanguage';
 import { getNoteHistory, MAX_NOTE_SNAPSHOTS } from '../../utils/noteHistory';
+
+function countWords(text) {
+  const trimmed = String(text || '').trim();
+  if (!trimmed) return 0;
+  return trimmed.split(/\s+/).filter(Boolean).length;
+}
 
 export default function NoteHistoryModal({
   isOpen,
@@ -17,7 +24,13 @@ export default function NoteHistoryModal({
   );
 
   const [selectedId, setSelectedId] = useState(null);
+  const [previewMode, setPreviewMode] = useState('preview'); // 'preview' | 'raw'
   const [restoring, setRestoring] = useState(false);
+
+  const currentWordCount = useMemo(
+    () => countWords(note?.content),
+    [note?.content]
+  );
 
   const activeSnapshot =
     snapshots.find((s) => s.id === selectedId) || snapshots[0] || null;
@@ -103,6 +116,13 @@ export default function NoteHistoryModal({
               <ul className="space-y-1.5">
                 {snapshots.map((snap, idx) => {
                   const isSelected = activeSnapshot?.id === snap.id;
+                  const wordDiff = countWords(snap.content) - currentWordCount;
+                  const wordDiffLabel =
+                    wordDiff > 0
+                      ? t('history.wordsAdded', { count: wordDiff })
+                      : wordDiff < 0
+                        ? t('history.wordsRemoved', { count: Math.abs(wordDiff) })
+                        : t('history.wordsSame');
                   return (
                     <li key={snap.id}>
                       <button
@@ -134,9 +154,24 @@ export default function NoteHistoryModal({
                         <p className="mt-1 truncate text-xs font-medium opacity-90">
                           {snap.title || t('common.untitled')}
                         </p>
-                        <p className="mt-0.5 text-[10px] opacity-70">
-                          {t('history.charsCount', { count: snap.charCount })}
-                        </p>
+                        <div className="mt-1 flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+                          <span className="opacity-70">
+                            {t('history.charsCount', { count: snap.charCount })}
+                          </span>
+                          <span
+                            className={`rounded px-1.5 py-0.5 font-medium ${
+                              isSelected
+                                ? 'bg-white/15 text-white dark:bg-[#E4E4E7]/15 dark:text-[#E4E4E7]'
+                                : wordDiff > 0
+                                  ? 'bg-emerald-50 text-emerald-700 dark:bg-emerald-950/50 dark:text-emerald-300'
+                                  : wordDiff < 0
+                                    ? 'bg-amber-50 text-amber-700 dark:bg-amber-950/50 dark:text-amber-300'
+                                    : 'bg-neutral-100 text-neutral-500 dark:bg-[#1C202B] dark:text-neutral-400'
+                            }`}
+                          >
+                            {wordDiffLabel}
+                          </span>
+                        </div>
                       </button>
                     </li>
                   );
@@ -152,25 +187,61 @@ export default function NoteHistoryModal({
                     <p className="min-w-0 flex-1 truncate text-xs font-semibold text-neutral-900 dark:text-[#E4E4E7]">
                       {activeSnapshot.title || t('common.untitled')}
                     </p>
-                    <button
-                      type="button"
-                      disabled={restoring}
-                      onClick={handleRestore}
-                      className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-neutral-900 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-neutral-800 disabled:opacity-50 dark:bg-[#E4E4E7] dark:text-[#111318] dark:hover:bg-white"
-                    >
-                      {restoring ? (
-                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      ) : (
-                        <RotateCcw className="h-3.5 w-3.5" />
-                      )}
-                      <span>{t('history.restoreBtn')}</span>
-                    </button>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="inline-flex items-center rounded-lg bg-neutral-100 p-0.5 text-[11px] dark:bg-[#111318]">
+                        <button
+                          type="button"
+                          onClick={() => setPreviewMode('preview')}
+                          className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors ${
+                            previewMode === 'preview'
+                              ? 'bg-white text-neutral-900 shadow-2xs dark:bg-[#242936] dark:text-[#E4E4E7]'
+                              : 'text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-[#E4E4E7]'
+                          }`}
+                        >
+                          <Eye className="h-3 w-3" />
+                          <span>{t('history.previewTab')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPreviewMode('raw')}
+                          className={`inline-flex items-center gap-1 rounded-md px-2 py-1 font-medium transition-colors ${
+                            previewMode === 'raw'
+                              ? 'bg-white text-neutral-900 shadow-2xs dark:bg-[#242936] dark:text-[#E4E4E7]'
+                              : 'text-neutral-500 hover:text-neutral-900 dark:text-neutral-400 dark:hover:text-[#E4E4E7]'
+                          }`}
+                        >
+                          <Code2 className="h-3 w-3" />
+                          <span>{t('history.rawTab')}</span>
+                        </button>
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={restoring}
+                        onClick={handleRestore}
+                        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-neutral-900 px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-neutral-800 disabled:opacity-50 dark:bg-[#E4E4E7] dark:text-[#111318] dark:hover:bg-white"
+                      >
+                        {restoring ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <RotateCcw className="h-3.5 w-3.5" />
+                        )}
+                        <span>{t('history.restoreBtn')}</span>
+                      </button>
+                    </div>
                   </div>
 
-                  <div className="min-h-0 flex-1 overflow-y-auto p-4">
-                    <pre className="font-sans text-xs leading-relaxed whitespace-pre-wrap text-neutral-700 dark:text-[#E4E4E7]">
-                      {activeSnapshot.content || '—'}
-                    </pre>
+                  <div className="min-h-0 flex-1 overflow-y-auto bg-white p-4 dark:bg-[#111318]">
+                    {previewMode === 'preview' ? (
+                      <MarkdownPreview
+                        content={activeSnapshot.content || ''}
+                        allowHideAnswers={false}
+                      />
+                    ) : (
+                      <pre className="font-mono text-xs leading-relaxed whitespace-pre-wrap text-neutral-700 dark:text-[#E4E4E7]">
+                        {activeSnapshot.content || '—'}
+                      </pre>
+                    )}
                   </div>
                 </>
               ) : (

@@ -345,6 +345,54 @@ export function autoStructureNotes(rawText, { title = '', lang = 'es' } = {}) {
 }
 
 /**
+ * Conserva texto pegado o OCR como nota Markdown limpia sin añadir bloques de estudio
+ * ni forzar encabezados o tarjetas CSV (usado por defecto en espacios Generales).
+ */
+export function buildPlainMarkdownImport(rawText, { title = '', lang = 'es' } = {}) {
+  const isEn = lang === 'en';
+  const normalizedRaw = String(rawText ?? '').replace(/\r\n/g, '\n').trim();
+
+  if (!normalizedRaw) {
+    return {
+      isStructured: false,
+      title: title.trim() || (isEn ? 'Imported note' : 'Nota importada'),
+      bodyText: '',
+      markdown: '',
+      definitions: [],
+    };
+  }
+
+  const lines = normalizedRaw.split('\n');
+  let resolvedTitle = title.trim();
+  let bodyText = normalizedRaw;
+
+  if (!resolvedTitle) {
+    const headingTitle = extractLeadingHeadingTitle(normalizedRaw);
+    if (headingTitle) {
+      resolvedTitle = headingTitle;
+    } else if (lines.length > 1) {
+      const first = lines[0].trim();
+      if (first.length >= 2 && first.length <= 70 && !/[.!?]$/.test(first)) {
+        resolvedTitle = first;
+        bodyText = lines.slice(1).join('\n').trim() || normalizedRaw;
+      }
+    }
+  }
+
+  if (!resolvedTitle) {
+    resolvedTitle = isEn ? 'Imported note' : 'Nota importada';
+  }
+
+  return {
+    isStructured: false,
+    title: resolvedTitle,
+    bodyText,
+    markdown: bodyText,
+    definitions: [],
+  };
+}
+
+/**
  * Extrae definiciones de un apunte ya existente y añade solo el bloque ```csv de flashcards
  * sin alterar el resto del texto escrito por el usuario.
  */

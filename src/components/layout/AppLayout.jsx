@@ -34,8 +34,18 @@ export default function AppLayout({
     if (isMobile) onSidebarOpenChange(false);
   };
 
+  const handleSelectHome = () => {
+    sidebarProps.onSelectHome?.();
+    if (isMobile) onSidebarOpenChange(false);
+  };
+
   const handleSelectToday = () => {
     sidebarProps.onSelectToday?.();
+    if (isMobile) onSidebarOpenChange(false);
+  };
+
+  const handleQuickNote = () => {
+    sidebarProps.onQuickNote?.();
     if (isMobile) onSidebarOpenChange(false);
   };
 
@@ -48,7 +58,9 @@ export default function AppLayout({
           isMobile={isMobile}
           onClose={() => onSidebarOpenChange(false)}
           onSelectNote={handleSelectNote}
+          onSelectHome={handleSelectHome}
           onSelectToday={handleSelectToday}
+          onQuickNote={handleQuickNote}
         />
       )}
 
