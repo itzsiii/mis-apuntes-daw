@@ -1,4 +1,3 @@
-import { noteSortKey } from './dates.js';
 import { getSubtreeFolderIds } from './folderTree.js';
 import { parseFlashcardsFromContent } from './parseFlashcards.js';
 import { parseExamFromContent } from './parseExam.js';
@@ -140,12 +139,62 @@ export function getFolderSubtreeStudyCounts(
   };
 }
 
-export function sortNotes(notes, mode) {
-  if (mode !== 'date') return notes;
+function getRawNoteDate(note) {
+  const raw = note?.note_date;
+  return typeof raw === 'string' && raw.trim() ? raw.trim().slice(0, 10) : '';
+}
+
+function compareTitle(a, b) {
+  return String(a?.title || '').localeCompare(String(b?.title || ''), undefined, {
+    sensitivity: 'base',
+  });
+}
+
+function compareCreatedAsc(a, b) {
+  const ca = String(a?.created_at || '');
+  const cb = String(b?.created_at || '');
+  if (ca !== cb) return ca < cb ? -1 : 1;
+  return compareTitle(a, b);
+}
+
+/**
+ * Ordena los apuntes de una carpeta.
+ * Modos:
+ * - 'date-asc' (por defecto): note_date ascendente (antiguo -> reciente), empates por created_at ascendente y title alfabético; sin fecha al final por created_at ascendente.
+ * - 'date-desc' (o legado 'date'): note_date descendente (reciente -> antiguo); sin fecha al final.
+ * - 'manual': orden de creación (created_at ascendente).
+ */
+export function sortNotes(notes = [], mode = 'date-asc') {
+  const resolvedMode =
+    !mode || mode === 'date-asc'
+      ? 'date-asc'
+      : mode === 'date' || mode === 'date-desc'
+        ? 'date-desc'
+        : mode;
+
+  if (resolvedMode === 'manual') {
+    return [...notes].sort(compareCreatedAsc);
+  }
+
+  const isDesc = resolvedMode === 'date-desc';
+
   return [...notes].sort((a, b) => {
-    const ka = noteSortKey(a);
-    const kb = noteSortKey(b);
-    if (ka !== kb) return ka < kb ? 1 : -1;
-    return String(b.created_at || '').localeCompare(String(a.created_at || ''));
+    const da = getRawNoteDate(a);
+    const db = getRawNoteDate(b);
+
+    if (da && !db) return -1;
+    if (!da && db) return 1;
+
+    if (da && db && da !== db) {
+      return isDesc ? (da > db ? -1 : 1) : da < db ? -1 : 1;
+    }
+
+    const ca = String(a?.created_at || '');
+    const cb = String(b?.created_at || '');
+    if (ca !== cb) {
+      return isDesc ? (ca > cb ? -1 : 1) : ca < cb ? -1 : 1;
+    }
+
+    return compareTitle(a, b);
   });
 }

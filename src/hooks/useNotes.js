@@ -1,22 +1,17 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from '../lib/supabase';
 import { toDateInputValue } from '../utils/dates';
+import {
+  applyNoteActiveRealtime,
+  applyNoteTrashRealtime,
+  mergeNotesAfterFetch,
+  sortByCreatedAsc,
+  sortByDeletedDesc,
+} from '../utils/realtimeSync';
 
 const TRASH_RETENTION_DAYS = 30;
 
-function sortByCreatedAsc(items) {
-  return [...items].sort(
-    (a, b) => new Date(a.created_at) - new Date(b.created_at)
-  );
-}
-
-function sortByDeletedDesc(items) {
-  return [...items].sort(
-    (a, b) => new Date(b.deleted_at || 0) - new Date(a.deleted_at || 0)
-  );
-}
-
-export function useNotes(user, activeNoteIdRef = null) {
+export function useNotes(user, hasPendingSaveForNoteRef = null) {
   const userId = user?.id;
   const [notes, setNotes] = useState([]);
   const [trashedNotes, setTrashedNotes] = useState([]);
@@ -41,115 +36,104 @@ export function useNotes(user, activeNoteIdRef = null) {
     });
   }, []);
 
-  const fetchNotes = useCallback(async () => {
-    if (!userId) {
-      commitActive([]);
-      commitTrash([]);
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
-    setError(null);
-
-    try {
-      const cutoffIso = new Date(
-        Date.now() - TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000
-      ).toISOString();
-
-      try {
-        await supabase
-          .from('notes')
-          .delete()
-          .eq('user_id', userId)
-          .lt('deleted_at', cutoffIso);
-      } catch {
-        // Ignorar errores puntuales de auto-limpieza
+  const fetchNotes = useCallback(
+    async ({ silent = false } = {}) => {
+      if (!userId) {
+        commitActive([]);
+        commitTrash([]);
+        setLoading(false);
+        return;
       }
 
-      const [activeRes, trashRes] = await Promise.all([
-        supabase
-          .from('notes')
-          .select('*')
-          .eq('user_id', userId)
-          .is('deleted_at', null)
-          .order('created_at', { ascending: true }),
-        supabase
-          .from('notes')
-          .select('*')
-          .eq('user_id', userId)
-          .not('deleted_at', 'is', null)
-          .order('deleted_at', { ascending: false }),
-      ]);
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+      }
 
-      if (activeRes.error) throw activeRes.error;
-      if (trashRes.error) throw trashRes.error;
+      try {
+        if (!silent) {
+          const cutoffIso = new Date(
+            Date.now() - TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000
+          ).toISOString();
 
-      commitActive(activeRes.data || []);
-      commitTrash(trashRes.data || []);
-    } catch (err) {
-      console.error('Error al cargar notas:', err);
-      setError(err);
-    } finally {
-      setLoading(false);
-    }
-  }, [userId, commitActive, commitTrash]);
+          try {
+            await supabase
+              .from('notes')
+              .delete()
+              .eq('user_id', userId)
+              .lt('deleted_at', cutoffIso);
+          } catch {
+            // Ignorar errores puntuales de auto-limpieza
+          }
+        }
+
+        const [activeRes, trashRes] = await Promise.all([
+          supabase
+            .from('notes')
+            .select('*')
+            .eq('user_id', userId)
+            .is('deleted_at', null)
+            .order('created_at', { ascending: true }),
+          supabase
+            .from('notes')
+            .select('*')
+            .eq('user_id', userId)
+            .not('deleted_at', 'is', null)
+            .order('deleted_at', { ascending: false }),
+        ]);
+
+        if (activeRes.error) throw activeRes.error;
+        if (trashRes.error) throw trashRes.error;
+
+        const isDirtyFn = (noteId) =>
+          Boolean(hasPendingSaveForNoteRef?.current?.(noteId));
+
+        commitActive((prev) =>
+          silent
+            ? mergeNotesAfterFetch(prev, activeRes.data || [], isDirtyFn)
+            : activeRes.data || []
+        );
+        commitTrash(trashRes.data || []);
+      } catch (err) {
+        if (silent) {
+          console.warn('Error en sincronización silenciosa de notas:', err);
+        } else {
+          console.error('Error al cargar notas:', err);
+          setError(err);
+        }
+      } finally {
+        if (!silent) {
+          setLoading(false);
+        }
+      }
+    },
+    [userId, commitActive, commitTrash, hasPendingSaveForNoteRef]
+  );
 
   useEffect(() => {
-    void Promise.resolve().then(fetchNotes);
+    void Promise.resolve().then(() => fetchNotes({ silent: false }));
   }, [fetchNotes]);
 
   // Suscripción en tiempo real para mantener apuntes activos y papelera sincronizados
   useEffect(() => {
     if (!userId) return;
 
+    const isDirtyFn = (noteId) =>
+      Boolean(hasPendingSaveForNoteRef?.current?.(noteId));
+
     const channel = supabase
-      .channel(`notes-realtime-${userId}`)
+      .channel('notes-realtime-' + userId)
       .on(
         'postgres_changes',
         {
           event: '*',
           schema: 'public',
           table: 'notes',
-          filter: `user_id=eq.${userId}`,
+          filter: 'user_id=eq.' + userId,
         },
         (payload) => {
-          if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
-            const row = payload.new;
-            if (!row?.id) return;
-
-            if (row.deleted_at) {
-              commitActive((prev) => prev.filter((n) => n.id !== row.id));
-              commitTrash((prev) => {
-                const without = prev.filter((n) => n.id !== row.id);
-                return sortByDeletedDesc([row, ...without]);
-              });
-            } else {
-              commitTrash((prev) => prev.filter((n) => n.id !== row.id));
-              const isActive = activeNoteIdRef?.current === row.id;
-              commitActive((prev) => {
-                const exists = prev.some((n) => n.id === row.id);
-                if (!exists) {
-                  return sortByCreatedAsc([...prev, row]);
-                }
-                return prev.map((n) => {
-                  if (n.id !== row.id) return n;
-                  return isActive
-                    ? {
-                        ...n,
-                        flashcard_stats: row.flashcard_stats,
-                        exam_stats: row.exam_stats,
-                      }
-                    : { ...n, ...row };
-                });
-              });
-            }
-          } else if (payload.eventType === 'DELETE') {
-            const deletedId = payload.old?.id;
-            if (!deletedId) return;
-            commitActive((prev) => prev.filter((n) => n.id !== deletedId));
-            commitTrash((prev) => prev.filter((n) => n.id !== deletedId));
-          }
+          commitActive((prev) => applyNoteActiveRealtime(prev, payload, isDirtyFn));
+          commitTrash((prev) => applyNoteTrashRealtime(prev, payload));
         }
       )
       .subscribe();
@@ -157,7 +141,7 @@ export function useNotes(user, activeNoteIdRef = null) {
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [userId, commitActive, commitTrash, activeNoteIdRef]);
+  }, [userId, commitActive, commitTrash, hasPendingSaveForNoteRef]);
 
   /**
    * Crea un apunte. `options`: { content, noteDate }. La fecha por defecto es hoy.

@@ -10,6 +10,7 @@ import {
   Download,
   FolderInput,
   FolderOpen,
+  Globe,
   History,
   Layers,
   ListChecks,
@@ -22,9 +23,11 @@ import {
 } from 'lucide-react';
 import MarkdownEditor from './MarkdownEditor';
 import MarkdownPreview from './MarkdownPreview';
+import WebPreviewPanel from './WebPreviewPanel';
 import { downloadMarkdownFile } from '../../utils/download';
 import { parseFlashcardsFromContent } from '../../utils/parseFlashcards';
 import { getExamQuestionsForNote } from '../../utils/generateAutoExam';
+import { extractWebPreview } from '../../utils/extractWebPreview';
 import {
   appendExtractedFlashcards,
   cleanOcrText,
@@ -33,6 +36,26 @@ import {
 import { useLanguage } from '../../hooks/useLanguage';
 import { toDateInputValue } from '../../utils/dates';
 import { getCardStat, isCardDue } from '../../utils/srs';
+
+const WEB_PREVIEW_PREF_KEY = 'studynotes-web-preview-open';
+
+function loadDesktopWebPreviewPref() {
+  if (typeof window === 'undefined') return true;
+  try {
+    return window.localStorage.getItem(WEB_PREVIEW_PREF_KEY) !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+function saveDesktopWebPreviewPref(isOpen) {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(WEB_PREVIEW_PREF_KEY, isOpen ? 'true' : 'false');
+  } catch {
+    // Ignorar errores de almacenamiento
+  }
+}
 
 export default function EditorView({
   note,
@@ -66,6 +89,15 @@ export default function EditorView({
     noteId: note?.id || null,
     value: false,
   }));
+
+  const [isWideScreen, setIsWideScreen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 1280 : false
+  );
+  const [desktopPreviewOpen, setDesktopPreviewOpen] = useState(
+    loadDesktopWebPreviewPref
+  );
+  const [mobilePreviewOpen, setMobilePreviewOpen] = useState(false);
+
   const menuOpen = menuState.noteId === note?.id ? menuState.open : false;
   const setMenuOpen = (updater) => {
     setMenuState((prev) => {
@@ -77,14 +109,24 @@ export default function EditorView({
   const showRaw = rawToggle.noteId === note?.id ? rawToggle.value : false;
 
   useEffect(() => {
-    const media = window.matchMedia('(max-width: 1023px)');
-    const handleResize = (e) => {
+    const mobileMedia = window.matchMedia('(max-width: 1023px)');
+    const handleMobileChange = (e) => {
       if (e.matches) {
         setViewMode((prev) => (prev === 'split' ? 'preview' : prev));
       }
     };
-    media.addEventListener('change', handleResize);
-    return () => media.removeEventListener('change', handleResize);
+    mobileMedia.addEventListener('change', handleMobileChange);
+
+    const wideMedia = window.matchMedia('(min-width: 1280px)');
+    const handleWideChange = (e) => {
+      setIsWideScreen(e.matches);
+    };
+    wideMedia.addEventListener('change', handleWideChange);
+
+    return () => {
+      mobileMedia.removeEventListener('change', handleMobileChange);
+      wideMedia.removeEventListener('change', handleWideChange);
+    };
   }, []);
 
   const previewScrollRef = useRef(null);
@@ -156,13 +198,50 @@ export default function EditorView({
   );
   const examQuestions = examInfo.questions;
 
+  const rawNoteContent = note?.content || '';
+  const webPreviewData = useMemo(
+    () => extractWebPreview(rawNoteContent),
+    [rawNoteContent]
+  );
+  const hasWebPreview = webPreviewData.hasPreview;
+  const isDockedWebPreviewOpen =
+    hasWebPreview && isWideScreen && desktopPreviewOpen;
+  const isWebPreviewVisible = hasWebPreview
+    ? isWideScreen
+      ? desktopPreviewOpen
+      : mobilePreviewOpen
+    : false;
+
+  const handleToggleWebPreview = () => {
+    if (!hasWebPreview) return;
+    if (isWideScreen) {
+      setDesktopPreviewOpen((prev) => {
+        const next = !prev;
+        saveDesktopWebPreviewPref(next);
+        return next;
+      });
+    } else {
+      setMobilePreviewOpen((prev) => !prev);
+    }
+  };
+
+  const handleCloseWebPreview = () => {
+    if (isWideScreen) {
+      setDesktopPreviewOpen(false);
+      saveDesktopWebPreviewPref(false);
+    } else {
+      setMobilePreviewOpen(false);
+    }
+  };
+
   const hasDetectedGames = noteCards.length > 0 || examQuestions.length > 0;
 
-  const noteDateValue =
-    note?.note_date ||
-    (note?.created_at ? String(note.created_at).slice(0, 10) : toDateInputValue());
-
-  const formattedNoteDate = formatDate(noteDateValue, 'long');
+  const noteDateInputValue = note?.note_date ?? '';
+  const formattedNoteDate = note?.note_date
+    ? formatDate(note.note_date, 'long')
+    : note?.created_at
+      ? formatDate(String(note.created_at).slice(0, 10), 'long')
+      : '—';
   const examStats = note?.exam_stats;
 
   // Detecta si hay definiciones convertibles que aún no están como tarjetas
@@ -257,6 +336,23 @@ export default function EditorView({
               <Check className="h-3.5 w-3.5" />
               {convertToast}
             </span>
+          )}
+
+          {hasWebPreview && (
+            <button
+              type="button"
+              onClick={handleToggleWebPreview}
+              title={t('editor.webPreviewTitle')}
+              aria-pressed={isWebPreviewVisible}
+              className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors ${
+                isWebPreviewVisible
+                  ? 'border-blue-300 bg-blue-50 text-blue-800 hover:bg-blue-100 dark:border-blue-700/70 dark:bg-blue-950/50 dark:text-blue-300 dark:hover:bg-blue-950/75'
+                  : 'border-neutral-200 bg-white text-neutral-700 hover:bg-neutral-50 dark:border-[#2E3442] dark:bg-[#111318] dark:text-[#E4E4E7] dark:hover:bg-[#222733]'
+              }`}
+            >
+              <Globe className="h-3.5 w-3.5" />
+              <span className="hidden sm:inline">{t('editor.webPreviewBtn')}</span>
+            </button>
           )}
 
           {noteCards.length > 0 && onOpenFlashcards && (
@@ -460,146 +556,176 @@ export default function EditorView({
         </div>
       </div>
 
-      {/* Migas de pan, título editable y fecha del apunte */}
-      <div className="shrink-0 border-b border-neutral-100 px-4 pt-4 pb-3 sm:px-8 dark:border-[#232732]">
-        {folderPath.length > 0 && (
-          <nav
-            aria-label="Breadcrumb"
-            className={`mb-2 flex flex-wrap items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400 ${
-              viewMode !== 'split' ? 'mx-auto max-w-3xl' : ''
-            }`}
-          >
-            <FolderOpen className="mr-0.5 h-3.5 w-3.5 shrink-0 text-neutral-400" />
-            {folderPath.map((seg, idx) => (
-              <span key={seg.id} className="inline-flex items-center gap-1">
-                {idx > 0 && (
-                  <ChevronRight className="h-3 w-3 shrink-0 text-neutral-300 dark:text-neutral-600" />
-                )}
-                <span className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-medium text-neutral-600 dark:text-neutral-300">
-                  {seg.icon && <span aria-hidden="true">{seg.icon}</span>}
-                  <span>{seg.name}</span>
-                </span>
-              </span>
-            ))}
-          </nav>
-        )}
-
+      {/* Contenedor dividido en >= 1280px cuando la vista previa web está abierta (55% apunte / 45% visor) */}
+      <div className="flex min-h-0 flex-1 overflow-hidden">
         <div
-          className={`flex flex-wrap items-center justify-between gap-3 ${
-            viewMode !== 'split' ? 'mx-auto max-w-3xl' : ''
+          className={`flex min-w-0 flex-col overflow-hidden ${
+            isDockedWebPreviewOpen ? 'w-full xl:w-[55%]' : 'flex-1'
           }`}
         >
-          {isReadOnly ? (
-            <h1 className="min-w-0 flex-1 text-2xl font-bold tracking-tight text-neutral-900 sm:text-3xl dark:text-zinc-100">
-              {note.title || t('common.untitled')}
-            </h1>
-          ) : (
-            <input
-              ref={titleInputRef}
-              id="note-title-input"
-              name="noteTitle"
-              type="text"
-              value={note.title ?? ''}
-              onChange={(e) => onChangeTitle(e.target.value)}
-              placeholder={t('editor.titlePlaceholder')}
-              aria-label={t('editor.titleLabel')}
-              className="min-w-[200px] flex-1 border-0 bg-transparent text-2xl font-bold tracking-tight text-neutral-900 placeholder-neutral-300 focus:outline-none sm:text-3xl dark:text-zinc-100 dark:placeholder-neutral-600"
-            />
-          )}
-
-          <div className="flex shrink-0 items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400">
-            <Calendar className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
-            {isReadOnly ? (
-              <span>{formattedNoteDate}</span>
-            ) : (
-              <input
-                id="note-date-input"
-                name="noteDate"
-                type="date"
-                value={noteDateValue}
-                onChange={(e) => onChangeDate?.(e.target.value)}
-                aria-label={t('editor.dateLabel')}
-                title={t('editor.dateLabel')}
-                className="rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1 text-xs text-neutral-700 transition-colors focus:border-neutral-400 focus:bg-white focus:outline-none dark:border-[#2E3442] dark:bg-[#181B22] dark:text-[#E4E4E7] dark:focus:border-slate-500"
-              />
+          {/* Migas de pan, título editable y fecha del apunte */}
+          <div className="shrink-0 border-b border-neutral-100 px-4 pt-4 pb-3 sm:px-8 dark:border-[#232732]">
+            {folderPath.length > 0 && (
+              <nav
+                aria-label="Breadcrumb"
+                className={`mb-2 flex flex-wrap items-center gap-1 text-xs text-neutral-500 dark:text-neutral-400 ${
+                  viewMode !== 'split' ? 'mx-auto max-w-3xl' : ''
+                }`}
+              >
+                <FolderOpen className="mr-0.5 h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                {folderPath.map((seg, idx) => (
+                  <span key={seg.id} className="inline-flex items-center gap-1">
+                    {idx > 0 && (
+                      <ChevronRight className="h-3 w-3 shrink-0 text-neutral-300 dark:text-neutral-600" />
+                    )}
+                    <span className="inline-flex items-center gap-1 rounded px-1 py-0.5 font-medium text-neutral-600 dark:text-neutral-300">
+                      {seg.icon && <span aria-hidden="true">{seg.icon}</span>}
+                      <span>{seg.name}</span>
+                    </span>
+                  </span>
+                ))}
+              </nav>
             )}
-          </div>
-        </div>
-      </div>
-
-      {/* Área principal: Leer / Editar / Vista doble */}
-      <div className="min-h-0 flex-1 overflow-hidden">
-        {viewMode === 'edit' && (
-          <div className="h-full overflow-hidden px-4 pt-3 pb-16 sm:px-8 lg:pb-6">
-            <div className="mx-auto h-full max-w-3xl">
-              <MarkdownEditor
-                value={note.content ?? ''}
-                onChange={onChangeContent}
-              />
-            </div>
-          </div>
-        )}
-
-        {viewMode === 'preview' && (
-          <div
-            ref={previewScrollRef}
-            className="h-full overflow-y-auto px-4 py-6 sm:px-8"
-          >
-            <div className="pb-24 lg:pb-16">
-              <MarkdownPreview
-                content={note.content ?? ''}
-                interactiveGames
-                strictFolderMode={strictFolderMode}
-                showRaw={showRaw}
-                flashcardStats={note.flashcard_stats}
-                examStats={note.exam_stats}
-                noteUpdatedAt={note.updated_at}
-                onOpenFlashcards={onOpenFlashcards}
-                onOpenExam={onOpenExam}
-                onStudyCsvBlock={onStudyCsvBlock}
-                onQuickAddCard={onQuickAddCard}
-                onQuickAddQuestion={onQuickAddQuestion}
-                onManageCards={onManageCards}
-              />
-            </div>
-          </div>
-        )}
-
-        {viewMode === 'split' && (
-          <div className="grid h-full grid-cols-1 grid-rows-2 divide-y divide-neutral-200 lg:grid-cols-2 lg:grid-rows-1 lg:divide-x lg:divide-y-0 dark:divide-[#262A35]">
-            <div className="min-h-0 overflow-hidden bg-[#fbfbfa] px-4 py-4 sm:px-6 dark:bg-[#151820]">
-              <MarkdownEditor
-                value={note.content ?? ''}
-                onChange={onChangeContent}
-                onScroll={handleEditorScroll}
-              />
-            </div>
 
             <div
-              ref={previewScrollRef}
-              className="min-h-0 overflow-y-auto px-5 py-5 sm:px-8"
+              className={`flex flex-wrap items-center justify-between gap-3 ${
+                viewMode !== 'split' ? 'mx-auto max-w-3xl' : ''
+              }`}
             >
-              <div className="pb-24 lg:pb-16">
-                <MarkdownPreview
-                  content={note.content ?? ''}
-                  interactiveGames
-                  strictFolderMode={strictFolderMode}
-                  showRaw={showRaw}
-                  flashcardStats={note.flashcard_stats}
-                  examStats={note.exam_stats}
-                  noteUpdatedAt={note.updated_at}
-                  onOpenFlashcards={onOpenFlashcards}
-                  onOpenExam={onOpenExam}
-                  onStudyCsvBlock={onStudyCsvBlock}
-                  onQuickAddCard={onQuickAddCard}
-                  onQuickAddQuestion={onQuickAddQuestion}
-                  onManageCards={onManageCards}
+              {isReadOnly ? (
+                <h1 className="min-w-0 flex-1 text-2xl font-bold tracking-tight text-neutral-900 sm:text-3xl dark:text-zinc-100">
+                  {note.title || t('common.untitled')}
+                </h1>
+              ) : (
+                <input
+                  ref={titleInputRef}
+                  id="note-title-input"
+                  name="noteTitle"
+                  type="text"
+                  value={note.title ?? ''}
+                  onChange={(e) => onChangeTitle(e.target.value)}
+                  placeholder={t('editor.titlePlaceholder')}
+                  aria-label={t('editor.titleLabel')}
+                  className="min-w-[200px] flex-1 border-0 bg-transparent text-2xl font-bold tracking-tight text-neutral-900 placeholder-neutral-300 focus:outline-none sm:text-3xl dark:text-zinc-100 dark:placeholder-neutral-600"
                 />
+              )}
+
+              <div className="flex shrink-0 items-center gap-1.5 text-xs text-neutral-500 dark:text-neutral-400">
+                <Calendar className="h-3.5 w-3.5 shrink-0 text-neutral-400" />
+                {isReadOnly ? (
+                  <span>{formattedNoteDate}</span>
+                ) : (
+                  <input
+                    id="note-date-input"
+                    name="noteDate"
+                    type="date"
+                    value={noteDateInputValue}
+                    onChange={(e) => onChangeDate?.(e.target.value)}
+                    aria-label={t('editor.dateLabel')}
+                    title={t('editor.dateLabel')}
+                    className="rounded-md border border-neutral-200 bg-neutral-50 px-2 py-1 text-xs text-neutral-700 transition-colors focus:border-neutral-400 focus:bg-white focus:outline-none dark:border-[#2E3442] dark:bg-[#181B22] dark:text-[#E4E4E7] dark:focus:border-slate-500"
+                  />
+                )}
               </div>
             </div>
           </div>
+
+          {/* Área principal: Leer / Editar / Vista doble */}
+          <div className="min-h-0 flex-1 overflow-hidden">
+            {viewMode === 'edit' && (
+              <div className="h-full overflow-hidden px-4 pt-3 pb-16 sm:px-8 lg:pb-6">
+                <div className="mx-auto h-full max-w-3xl">
+                  <MarkdownEditor
+                    value={note.content ?? ''}
+                    onChange={onChangeContent}
+                  />
+                </div>
+              </div>
+            )}
+
+            {viewMode === 'preview' && (
+              <div
+                ref={previewScrollRef}
+                className="h-full overflow-y-auto px-4 py-6 sm:px-8"
+              >
+                <div className="pb-24 lg:pb-16">
+                  <MarkdownPreview
+                    content={note.content ?? ''}
+                    interactiveGames
+                    strictFolderMode={strictFolderMode}
+                    showRaw={showRaw}
+                    flashcardStats={note.flashcard_stats}
+                    examStats={note.exam_stats}
+                    noteUpdatedAt={note.updated_at}
+                    onOpenFlashcards={onOpenFlashcards}
+                    onOpenExam={onOpenExam}
+                    onStudyCsvBlock={onStudyCsvBlock}
+                    onQuickAddCard={onQuickAddCard}
+                    onQuickAddQuestion={onQuickAddQuestion}
+                    onManageCards={onManageCards}
+                  />
+                </div>
+              </div>
+            )}
+
+            {viewMode === 'split' && (
+              <div className="grid h-full grid-cols-1 grid-rows-2 divide-y divide-neutral-200 lg:grid-cols-2 lg:grid-rows-1 lg:divide-x lg:divide-y-0 dark:divide-[#262A35]">
+                <div className="min-h-0 overflow-hidden bg-[#fbfbfa] px-4 py-4 sm:px-6 dark:bg-[#151820]">
+                  <MarkdownEditor
+                    value={note.content ?? ''}
+                    onChange={onChangeContent}
+                    onScroll={handleEditorScroll}
+                  />
+                </div>
+
+                <div
+                  ref={previewScrollRef}
+                  className="min-h-0 overflow-y-auto px-5 py-5 sm:px-8"
+                >
+                  <div className="pb-24 lg:pb-16">
+                    <MarkdownPreview
+                      content={note.content ?? ''}
+                      interactiveGames
+                      strictFolderMode={strictFolderMode}
+                      showRaw={showRaw}
+                      flashcardStats={note.flashcard_stats}
+                      examStats={note.exam_stats}
+                      noteUpdatedAt={note.updated_at}
+                      onOpenFlashcards={onOpenFlashcards}
+                      onOpenExam={onOpenExam}
+                      onStudyCsvBlock={onStudyCsvBlock}
+                      onQuickAddCard={onQuickAddCard}
+                      onQuickAddQuestion={onQuickAddQuestion}
+                      onManageCards={onManageCards}
+                    />
+                  </div>
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Panel lateral derecho de vista previa web en pantallas >= 1280px */}
+        {isDockedWebPreviewOpen && (
+          <div className="hidden xl:flex xl:w-[45%] xl:shrink-0 xl:flex-col xl:border-l xl:border-neutral-200 dark:xl:border-[#262A35]">
+            <WebPreviewPanel
+              noteId={note.id}
+              content={note.content ?? ''}
+              onClose={handleCloseWebPreview}
+            />
+          </div>
         )}
       </div>
+
+      {/* Modal de vista previa web para pantallas < 1280px */}
+      {!isWideScreen && hasWebPreview && mobilePreviewOpen && (
+        <WebPreviewPanel
+          isModal
+          noteId={note.id}
+          content={note.content ?? ''}
+          onClose={() => setMobilePreviewOpen(false)}
+        />
+      )}
     </div>
   );
 }

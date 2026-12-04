@@ -8,22 +8,16 @@ import {
   getSubtreeFolderIds,
   MAX_FOLDER_DEPTH,
 } from '../utils/folderTree';
+import {
+  applyFolderActiveRealtime,
+  applyFolderTrashRealtime,
+  sortByCreatedAsc,
+  sortByDeletedDesc,
+} from '../utils/realtimeSync';
 
 export { buildFolderTree, getDescendantFolderIds, getFolderDepth };
 
 const TRASH_RETENTION_DAYS = 30;
-
-function sortByCreatedAsc(items) {
-  return [...items].sort(
-    (a, b) => new Date(a.created_at) - new Date(b.created_at)
-  );
-}
-
-function sortByDeletedDesc(items) {
-  return [...items].sort(
-    (a, b) => new Date(b.deleted_at || 0) - new Date(a.deleted_at || 0)
-  );
-}
 
 export function useFolders(user) {
   const userId = user?.id;
@@ -50,62 +44,75 @@ export function useFolders(user) {
     });
   }, []);
 
-  const fetchFolders = useCallback(async () => {
-    if (!userId) {
-      commitActive([]);
-      commitTrash([]);
-      setLoading(false);
-      return;
-    }
-
-    setLoading(true);
-    setError(null);
-
-    try {
-      const cutoffIso = new Date(
-        Date.now() - TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000
-      ).toISOString();
-
-      try {
-        await supabase
-          .from('folders')
-          .delete()
-          .eq('user_id', userId)
-          .lt('deleted_at', cutoffIso);
-      } catch {
-        // Ignorar errores puntuales de auto-limpieza
+  const fetchFolders = useCallback(
+    async ({ silent = false } = {}) => {
+      if (!userId) {
+        commitActive([]);
+        commitTrash([]);
+        setLoading(false);
+        return;
       }
 
-      const [activeRes, trashRes] = await Promise.all([
-        supabase
-          .from('folders')
-          .select('*')
-          .eq('user_id', userId)
-          .is('deleted_at', null)
-          .order('created_at', { ascending: true }),
-        supabase
-          .from('folders')
-          .select('*')
-          .eq('user_id', userId)
-          .not('deleted_at', 'is', null)
-          .order('deleted_at', { ascending: false }),
-      ]);
+      if (!silent) {
+        setLoading(true);
+        setError(null);
+      }
 
-      if (activeRes.error) throw activeRes.error;
-      if (trashRes.error) throw trashRes.error;
+      try {
+        if (!silent) {
+          const cutoffIso = new Date(
+            Date.now() - TRASH_RETENTION_DAYS * 24 * 60 * 60 * 1000
+          ).toISOString();
 
-      commitActive(activeRes.data || []);
-      commitTrash(trashRes.data || []);
-    } catch (err) {
-      console.error('Error al cargar carpetas:', err);
-      setError(err);
-    } finally {
-      setLoading(false);
-    }
-  }, [userId, commitActive, commitTrash]);
+          try {
+            await supabase
+              .from('folders')
+              .delete()
+              .eq('user_id', userId)
+              .lt('deleted_at', cutoffIso);
+          } catch {
+            // Ignorar errores puntuales de auto-limpieza
+          }
+        }
+
+        const [activeRes, trashRes] = await Promise.all([
+          supabase
+            .from('folders')
+            .select('*')
+            .eq('user_id', userId)
+            .is('deleted_at', null)
+            .order('created_at', { ascending: true }),
+          supabase
+            .from('folders')
+            .select('*')
+            .eq('user_id', userId)
+            .not('deleted_at', 'is', null)
+            .order('deleted_at', { ascending: false }),
+        ]);
+
+        if (activeRes.error) throw activeRes.error;
+        if (trashRes.error) throw trashRes.error;
+
+        commitActive(activeRes.data || []);
+        commitTrash(trashRes.data || []);
+      } catch (err) {
+        if (silent) {
+          console.warn('Error en sincronización silenciosa de carpetas:', err);
+        } else {
+          console.error('Error al cargar carpetas:', err);
+          setError(err);
+        }
+      } finally {
+        if (!silent) {
+          setLoading(false);
+        }
+      }
+    },
+    [userId, commitActive, commitTrash]
+  );
 
   useEffect(() => {
-    void Promise.resolve().then(fetchFolders);
+    void Promise.resolve().then(() => fetchFolders({ silent: false }));
   }, [fetchFolders]);
 
   // Suscripción en tiempo real para mantener carpetas activas y papelera sincronizadas
@@ -113,47 +120,18 @@ export function useFolders(user) {
     if (!userId) return;
 
     const channel = supabase
-      .channel(`folders-realtime-${userId}`)
+      .channel('folders-realtime-' + userId)
       .on(
         'postgres_changes',
         {
           event: '*',
           schema: 'public',
           table: 'folders',
-          filter: `user_id=eq.${userId}`,
+          filter: 'user_id=eq.' + userId,
         },
         (payload) => {
-          if (payload.eventType === 'INSERT' || payload.eventType === 'UPDATE') {
-            const row = payload.new;
-            if (!row?.id) return;
-            if (row.deleted_at) {
-              commitActive((prev) => prev.filter((f) => f.id !== row.id));
-              commitTrash((prev) => {
-                const without = prev.filter((f) => f.id !== row.id);
-                return sortByDeletedDesc([row, ...without]);
-              });
-            } else {
-              commitTrash((prev) => prev.filter((f) => f.id !== row.id));
-              commitActive((prev) => {
-                const exists = prev.some((f) => f.id === row.id);
-                const updated = exists
-                  ? prev.map((f) => (f.id === row.id ? row : f))
-                  : [...prev, row];
-                return sortByCreatedAsc(updated);
-              });
-            }
-          } else if (payload.eventType === 'DELETE') {
-            const deletedId = payload.old?.id;
-            if (!deletedId) return;
-            commitActive((prev) => {
-              const removed = new Set(getSubtreeFolderIds(deletedId, prev));
-              return prev.filter((f) => !removed.has(f.id));
-            });
-            commitTrash((prev) => {
-              const removed = new Set(getSubtreeFolderIds(deletedId, prev));
-              return prev.filter((f) => !removed.has(f.id));
-            });
-          }
+          commitActive((prev) => applyFolderActiveRealtime(prev, payload));
+          commitTrash((prev) => applyFolderTrashRealtime(prev, payload));
         }
       )
       .subscribe();

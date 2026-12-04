@@ -58,6 +58,10 @@ import {
   getNoteHistory,
   saveNoteSnapshot,
 } from '../utils/noteHistory';
+import {
+  canTriggerSilentSync,
+  SILENT_SYNC_COOLDOWN_MS,
+} from '../utils/realtimeSync';
 
 export default function DashboardPage() {
   const { user, signOut } = useAuth();
@@ -67,6 +71,7 @@ export default function DashboardPage() {
 
   const [activeNoteId, setActiveNoteId] = useState(null);
   const activeNoteIdRef = useRef(activeNoteId);
+  const hasPendingSaveForNoteRef = useRef(() => false);
   useEffect(() => {
     activeNoteIdRef.current = activeNoteId;
   }, [activeNoteId]);
@@ -151,6 +156,7 @@ export default function DashboardPage() {
     trashedNotes,
     loading: loadingNotes,
     error: notesError,
+    fetchNotes,
     createNote,
     renameNote,
     moveNote,
@@ -166,13 +172,14 @@ export default function DashboardPage() {
     updateFlashcardStats,
     updateExamStats,
     updateNoteContentNow,
-  } = useNotes(user, activeNoteIdRef);
+  } = useNotes(user, hasPendingSaveForNoteRef);
 
   const {
     folders,
     trashedFolders,
     loading: loadingFolders,
     error: foldersError,
+    fetchFolders,
     createFolder,
     createFolders,
     createUnitsBatch,
@@ -277,7 +284,7 @@ export default function DashboardPage() {
         return;
       }
 
-      if (e.key === 'Escape' && !hasOpenModal) {
+      if (e.key === 'Escape' && !hasOpenModal && !document.querySelector('[role="dialog"]')) {
         if (selectionMode) {
           e.preventDefault();
           clearSelection();
@@ -337,12 +344,77 @@ export default function DashboardPage() {
     [patchLocalNote]
   );
 
-  const { saveStatus, scheduleSave, flushPending, cancelPending } = useAutoSave({
+  const {
+    saveStatus,
+    hasPendingSaveForNote,
+    scheduleSave,
+    flushPending,
+    cancelPending,
+  } = useAutoSave({
     note: activeNote,
     onSaved: handleAutoSaved,
     defaultTitle: t('common.untitled'),
     delay: 1000,
   });
+
+  useEffect(() => {
+    hasPendingSaveForNoteRef.current = hasPendingSaveForNote;
+  }, [hasPendingSaveForNote]);
+
+  // Respaldo silencioso al volver a la pestaña o recuperar conexión (cooldown de 3s)
+  const lastSilentSyncRef = useRef(0);
+  const silentSyncInFlightRef = useRef(false);
+
+  const runSilentSync = useCallback(async () => {
+    if (!userId || loadingFolders || loadingNotes) return;
+    if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return;
+    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
+
+    const now = Date.now();
+    if (
+      !canTriggerSilentSync(
+        lastSilentSyncRef.current,
+        now,
+        silentSyncInFlightRef.current,
+        SILENT_SYNC_COOLDOWN_MS
+      )
+    ) {
+      return;
+    }
+
+    lastSilentSyncRef.current = now;
+    silentSyncInFlightRef.current = true;
+    try {
+      await Promise.all([
+        fetchFolders({ silent: true }),
+        fetchNotes({ silent: true }),
+      ]);
+    } finally {
+      silentSyncInFlightRef.current = false;
+    }
+  }, [userId, loadingFolders, loadingNotes, fetchFolders, fetchNotes]);
+
+  useEffect(() => {
+    if (!userId) return undefined;
+    lastSilentSyncRef.current = Date.now();
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        void runSilentSync();
+      }
+    };
+
+    const handleOnline = () => {
+      void runSilentSync();
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [userId, runSilentSync]);
 
   const handleToggleExpand = useCallback(
     (folderId) => {
@@ -993,9 +1065,10 @@ export default function DashboardPage() {
     (nextDate) => {
       const current = activeNoteRef.current;
       if (!current || current.deleted_at) return;
-      activeNoteRef.current = { ...current, note_date: nextDate };
-      patchLocalNote(current.id, { note_date: nextDate });
-      scheduleSave(current.id, { note_date: nextDate });
+      const resolvedDate = nextDate || null;
+      activeNoteRef.current = { ...current, note_date: resolvedDate };
+      patchLocalNote(current.id, { note_date: resolvedDate });
+      scheduleSave(current.id, { note_date: resolvedDate });
     },
     [patchLocalNote, scheduleSave]
   );

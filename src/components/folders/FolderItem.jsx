@@ -77,7 +77,9 @@ export default function FolderItem({
   const isExpanded = expandedFolders.has(node.id);
   const isSelected = Boolean(selectedFolderIds?.has(node.id));
   const strictMode = Boolean(strictPrefs?.[node.id]);
-  const sortMode = sortPrefs?.[node.id] || 'manual';
+  const rawSortMode = sortPrefs?.[node.id];
+  const sortMode =
+    rawSortMode === 'date' ? 'date-desc' : rawSortMode || 'date-asc';
 
   const directNotes = useMemo(
     () => allNotes.filter((n) => n.folder_id === node.id),
@@ -415,7 +417,8 @@ export default function FolderItem({
                       </p>
 
                       {[
-                        { id: 'date', label: t('folder.sortDate') },
+                        { id: 'date-asc', label: t('folder.sortDateAsc') },
+                        { id: 'date-desc', label: t('folder.sortDateDesc') },
                         { id: 'manual', label: t('folder.sortManual') },
                       ].map((option) => (
                         <button
